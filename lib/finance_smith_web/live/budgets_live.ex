@@ -14,6 +14,8 @@ defmodule FinanceSmithWeb.BudgetsLive do
   alias FinanceSmith.Banking
   alias FinanceSmith.Banking.BudgetTarget
   alias FinanceSmith.Banking.DatePeriod
+  alias FinanceSmithWeb.BudgetsLive.SheetApplyError
+  alias FinanceSmithWeb.BudgetsLive.SheetRow
   alias FinanceSmithWeb.MoneyFormat
   alias FinanceSmithWeb.TransactionLiveHelpers
   alias FinanceSmithWeb.TransactionTableComponent
@@ -53,6 +55,7 @@ defmodule FinanceSmithWeb.BudgetsLive do
       |> assign(:edit_form, nil)
       |> assign(:sheet_open?, false)
       |> assign(:sheet_rows, [])
+      |> assign(:sheet_row_seq, 0)
       |> assign(:categories, TransactionLiveHelpers.list_categories(user))
       |> assign(:drill_category, nil)
       |> assign(:tx_page, nil)
@@ -179,6 +182,7 @@ defmodule FinanceSmithWeb.BudgetsLive do
     {:noreply,
      socket
      |> assign(:sheet_rows, build_sheet_rows(socket))
+     |> assign(:sheet_row_seq, 0)
      |> assign(:sheet_open?, true)}
   end
 
@@ -206,20 +210,25 @@ defmodule FinanceSmithWeb.BudgetsLive do
     end
   end
 
-  # Two-phase apply: every dirty form row is validated first, then creates,
-  # updates, and pending destroys run inside one Ash transaction (via
-  # `Ash.transact/3`) so a submit-time failure rolls everything back. The sheet
-  # stays open with the failing row's errors so the user can correct and retry safely.
-  def handle_event("apply_sheet", _params, socket) do
-    {dirty_rows, clean_rows} = Enum.split_with(socket.assigns.sheet_rows, &sheet_row_dirty?/1)
+  # Two-phase apply: every dirty form row is validated first, including a
+  # pre-flight check that two active rows do not share a (category, period).
+  # Creates, updates, and pending destroys then run inside one Ash transaction
+  # (`Ash.transact/3`) so a submit-time failure rolls everything back. Failures
+  # come back as a `SheetApplyError`, which survives `Ash.Error.to_ash_error/3`.
+  # The sheet stays open with the failing row marked so the user can correct
+  # and retry.
+  def handle_event("apply_sheet", params, socket) do
+    sheet_rows = absorb_submit_params(socket.assigns.sheet_rows, params)
+    {dirty_rows, clean_rows} = Enum.split_with(sheet_rows, &sheet_row_dirty?/1)
 
-    {pending_removes, form_rows} =
-      Enum.split_with(dirty_rows, &Map.get(&1, :pending_remove?, false))
+    {pending_removes, form_rows} = Enum.split_with(dirty_rows, & &1.pending_remove?)
 
     validated =
-      Enum.map(form_rows, fn row ->
+      form_rows
+      |> Enum.map(fn row ->
         %{row | form: AshPhoenix.Form.validate(row.form, row.form.source.raw_params)}
       end)
+      |> flag_period_conflicts(pending_removes ++ clean_rows)
 
     cond do
       dirty_rows == [] ->
@@ -235,7 +244,6 @@ defmodule FinanceSmithWeb.BudgetsLive do
 
       true ->
         user = socket.assigns.current_user
-        Process.delete(:sheet_apply_error)
 
         result =
           Ash.transact(BudgetTarget, fn ->
@@ -245,50 +253,16 @@ defmodule FinanceSmithWeb.BudgetsLive do
             end
           end)
 
-        case {result, Process.delete(:sheet_apply_error)} do
-          {{:ok, :ok}, _} ->
+        case result do
+          {:ok, :ok} ->
             {:noreply,
              socket
              |> apply_window(socket.assigns.window)
              |> assign(sheet_open?: false, sheet_rows: [])
              |> put_flash(:info, "Targets updated. Inevitable.")}
 
-          {_, {:submit_error, failed_row}} ->
-            rows =
-              (Enum.map(validated, fn row ->
-                 if row.id == failed_row.id, do: failed_row, else: row
-               end) ++ pending_removes ++ clean_rows)
-              |> Enum.sort_by(& &1.category_name)
-
-            {:noreply,
-             socket
-             |> assign(:sheet_rows, rows)
-             |> put_flash(:error, "We have a... discrepancy. Review the highlighted targets.")}
-
-          {_, {:destroy_error, failed_row, _error}} ->
-            failed_row = Map.put(failed_row, :destroy_error?, true)
-
-            rows =
-              (Enum.map(pending_removes, fn row ->
-                 if row.id == failed_row.id, do: failed_row, else: row
-               end) ++ validated ++ clean_rows)
-              |> Enum.sort_by(& &1.category_name)
-
-            {:noreply,
-             socket
-             |> assign(:sheet_rows, rows)
-             |> put_flash(
-               :error,
-               "We have a... discrepancy. Review the highlighted targets."
-             )}
-
-          {_, _} ->
-            {:noreply,
-             put_flash(
-               socket,
-               :error,
-               "We have a... discrepancy. Review the highlighted targets."
-             )}
+          {:error, error} ->
+            handle_sheet_apply_error(socket, error, validated, pending_removes, clean_rows)
         end
     end
   end
@@ -304,9 +278,7 @@ defmodule FinanceSmithWeb.BudgetsLive do
         rows =
           Enum.map(socket.assigns.sheet_rows, fn
             %{id: ^id, kind: :update} = row ->
-              row
-              |> Map.delete(:destroy_error?)
-              |> Map.update(:pending_remove?, true, &(!&1))
+              %{row | destroy_error?: false, pending_remove?: !row.pending_remove?}
 
             other ->
               other
@@ -322,20 +294,22 @@ defmodule FinanceSmithWeb.BudgetsLive do
         {:noreply, socket}
 
       category ->
-        available = available_period_types(socket.assigns.sheet_rows, category_id)
+        used = used_periods_by_category(socket.assigns.sheet_rows)
+        available = available_period_types(used, category_id)
 
         if available == [] do
           {:noreply, socket}
         else
           user = socket.assigns.current_user
           {_first_label, default_period} = hd(available)
-          row_uid = "#{category.id}_#{default_period}"
+          seq = socket.assigns.sheet_row_seq + 1
+          row_id = "new_#{category.id}_#{seq}"
 
           form =
             BudgetTarget
             |> AshPhoenix.Form.for_create(:create,
-              as: "row_new_#{row_uid}",
-              id: "sheet-row-new-#{row_uid}",
+              as: "row_#{row_id}",
+              id: "sheet-row-new-#{category.id}_#{seq}",
               actor: user,
               transform_params: fn params, type ->
                 params
@@ -346,17 +320,19 @@ defmodule FinanceSmithWeb.BudgetsLive do
             |> AshPhoenix.Form.validate(%{"period_type" => default_period}, errors: false)
             |> to_form()
 
-          new_row = %{
-            id: "new_#{row_uid}",
+          new_row = %SheetRow{
+            id: row_id,
             kind: :create,
             meta_category_id: category.id,
             category_name: category.name,
             period_options: available,
+            dismissable?: true,
             form: form
           }
 
           rows = Enum.sort_by(socket.assigns.sheet_rows ++ [new_row], & &1.category_name)
-          {:noreply, assign(socket, :sheet_rows, rows)}
+
+          {:noreply, assign(socket, sheet_rows: rows, sheet_row_seq: seq)}
         end
     end
   end
@@ -391,7 +367,12 @@ defmodule FinanceSmithWeb.BudgetsLive do
         </div>
 
         <div class="flex flex-wrap items-center gap-3">
-          <form phx-change="change_view_scope" class="flex items-center">
+          <form
+            id="view-scope-form"
+            phx-change="change_view_scope"
+            phx-submit="change_view_scope"
+            class="flex items-center"
+          >
             <.input
               type="select"
               name="scope"
@@ -681,6 +662,8 @@ defmodule FinanceSmithWeb.BudgetsLive do
   end
 
   defp render_sheet(assigns) do
+    assigns = assign(assigns, :used_periods, used_periods_by_category(assigns.sheet_rows))
+
     ~H"""
     <.slide_over
       :if={@sheet_open?}
@@ -712,15 +695,16 @@ defmodule FinanceSmithWeb.BudgetsLive do
               for={row.form}
               id={row.form.id}
               phx-change="validate_sheet"
+              phx-submit="apply_sheet"
               class={[
                 "flex items-start gap-2 py-2.5",
-                Map.get(row, :pending_remove?, false) && "opacity-50"
+                row.pending_remove? && "opacity-50"
               ]}
             >
               <div class="flex-1 min-w-0 pt-1.5">
                 <p class={[
                   "truncate text-sm text-gray-100",
-                  Map.get(row, :pending_remove?, false) && "line-through text-gray-500"
+                  row.pending_remove? && "line-through text-gray-500"
                 ]}>
                   {row.category_name}
                 </p>
@@ -731,13 +715,13 @@ defmodule FinanceSmithWeb.BudgetsLive do
                   No target
                 </p>
                 <p
-                  :if={Map.get(row, :pending_remove?, false) and not Map.get(row, :destroy_error?, false)}
+                  :if={row.pending_remove? and not row.destroy_error?}
                   class="font-mono text-[10px] uppercase tracking-widest text-red-400"
                 >
                   Pending removal
                 </p>
                 <p
-                  :if={Map.get(row, :destroy_error?, false)}
+                  :if={row.destroy_error?}
                   class="font-mono text-[10px] uppercase tracking-widest text-red-400"
                 >
                   Removal failed
@@ -750,7 +734,7 @@ defmodule FinanceSmithWeb.BudgetsLive do
                   type="text"
                   inputmode="decimal"
                   placeholder="0.00"
-                  disabled={Map.get(row, :pending_remove?, false)}
+                  disabled={row.pending_remove?}
                   class="w-full bg-gray-900 border border-gray-800 rounded font-mono text-sm text-right text-gray-100 px-2 py-1.5 placeholder-gray-600 focus:outline-none focus:border-gray-600 disabled:opacity-50"
                 />
                 <p
@@ -765,8 +749,8 @@ defmodule FinanceSmithWeb.BudgetsLive do
                 <.input
                   field={row.form[:period_type]}
                   type="select"
-                  options={Map.get(row, :period_options, period_options())}
-                  disabled={Map.get(row, :pending_remove?, false)}
+                  options={row.period_options}
+                  disabled={row.pending_remove?}
                   class="w-full bg-gray-900 border border-gray-800 rounded text-gray-400 font-mono text-[10px] uppercase tracking-wider px-2 py-2 focus:outline-none focus:border-gray-600 cursor-pointer disabled:opacity-50"
                 />
                 <p
@@ -779,7 +763,10 @@ defmodule FinanceSmithWeb.BudgetsLive do
 
               <div class="flex items-center gap-1 pt-2 shrink-0">
                 <button
-                  :if={row.kind == :update and available_period_types(@sheet_rows, row.meta_category_id) != []}
+                  :if={
+                    row.kind == :update and
+                      available_period_types(@used_periods, row.meta_category_id) != []
+                  }
                   type="button"
                   phx-click="add_period_row"
                   phx-value-category-id={row.meta_category_id}
@@ -793,24 +780,19 @@ defmodule FinanceSmithWeb.BudgetsLive do
                   type="button"
                   phx-click="remove_target"
                   phx-value-id={row.id}
-                  title={
-                    if(Map.get(row, :pending_remove?, false),
-                      do: "Undo removal",
-                      else: "Remove target"
-                    )
-                  }
+                  title={if(row.pending_remove?, do: "Undo removal", else: "Remove target")}
                   class={[
                     "px-1 font-mono text-xs transition-colors",
-                    if(Map.get(row, :pending_remove?, false),
+                    if(row.pending_remove?,
                       do: "text-sky-400 hover:text-sky-300",
                       else: "text-gray-600 hover:text-red-400"
                     )
                   ]}
                 >
-                  {if Map.get(row, :pending_remove?, false), do: "Undo", else: "✕"}
+                  {if row.pending_remove?, do: "Undo", else: "✕"}
                 </button>
                 <button
-                  :if={row.kind == :create and Map.has_key?(row, :period_options)}
+                  :if={row.kind == :create and row.dismissable?}
                   type="button"
                   phx-click="dismiss_sheet_row"
                   phx-value-id={row.id}
@@ -936,13 +918,13 @@ defmodule FinanceSmithWeb.BudgetsLive do
           )
           |> to_form()
 
-        %{
+        %SheetRow{
           id: target.id,
           kind: :update,
           meta_category_id: target.meta_category_id,
           category_name: target.meta_category.name,
           target: target,
-          pending_remove?: false,
+          period_options: @period_options,
           form: form
         }
       end)
@@ -968,11 +950,12 @@ defmodule FinanceSmithWeb.BudgetsLive do
           |> AshPhoenix.Form.validate(%{"period_type" => "monthly"}, errors: false)
           |> to_form()
 
-        %{
+        %SheetRow{
           id: "new_#{category.id}",
           kind: :create,
           meta_category_id: category.id,
           category_name: category.name,
+          period_options: @period_options,
           form: form
         }
       end)
@@ -992,18 +975,136 @@ defmodule FinanceSmithWeb.BudgetsLive do
 
   defp row_period_type(_), do: nil
 
-  defp available_period_types(sheet_rows, meta_category_id) do
-    used_periods =
-      sheet_rows
-      |> Enum.filter(fn row ->
-        row.meta_category_id == meta_category_id and not Map.get(row, :pending_remove?, false)
-      end)
-      |> Enum.map(&row_period_type/1)
-      |> Enum.reject(&is_nil/1)
-      |> MapSet.new()
+  # Periods already claimed by a non-pending row, keyed by category. Computed
+  # once per render (and once per add) instead of rescanning the sheet per row.
+  defp used_periods_by_category(sheet_rows) do
+    Enum.reduce(sheet_rows, %{}, fn row, acc ->
+      if row.pending_remove? do
+        acc
+      else
+        case row_period_type(row) do
+          nil ->
+            acc
 
-    Enum.reject(@period_options, fn {_label, value} -> MapSet.member?(used_periods, value) end)
+          period ->
+            Map.update(acc, row.meta_category_id, MapSet.new([period]), &MapSet.put(&1, period))
+        end
+      end
+    end)
   end
+
+  defp available_period_types(used_periods, meta_category_id) do
+    used = Map.get(used_periods, meta_category_id, MapSet.new())
+    Enum.reject(@period_options, fn {_label, value} -> MapSet.member?(used, value) end)
+  end
+
+  # Enter in a row input submits that row's form. Fold those params in before
+  # the dirty check so the keystroke that triggered submit is not dropped.
+  defp absorb_submit_params(rows, params) when is_map(params) do
+    case Enum.find(Map.keys(params), &String.starts_with?(&1, "row_")) do
+      nil ->
+        rows
+
+      row_key ->
+        Enum.map(rows, fn row ->
+          if row.form.name == row_key do
+            %{row | form: AshPhoenix.Form.validate(row.form, params[row_key], errors: false)}
+          else
+            row
+          end
+        end)
+    end
+  end
+
+  # Rows that would land on a (category, period) another active row already
+  # holds. The persisted owner of that period keeps it; everyone else gets a
+  # field error so Apply never reaches the unique identity.
+  defp flag_period_conflicts(validated, other_rows) do
+    conflict_ids =
+      (validated ++ other_rows)
+      |> Enum.reject(& &1.pending_remove?)
+      |> conflicting_row_ids()
+
+    Enum.map(validated, fn row ->
+      if MapSet.member?(conflict_ids, row.id) do
+        %{row | form: add_period_conflict(row.form)}
+      else
+        row
+      end
+    end)
+  end
+
+  defp conflicting_row_ids(active_rows) do
+    active_rows
+    |> Enum.group_by(fn row -> {row.meta_category_id, row_period_type(row)} end)
+    |> Enum.flat_map(fn
+      {{_category_id, period}, group} when period not in [nil, ""] and length(group) > 1 ->
+        case Enum.find(group, &period_owner?/1) do
+          nil -> Enum.map(group, & &1.id)
+          owner -> group |> Enum.reject(&(&1.id == owner.id)) |> Enum.map(& &1.id)
+        end
+
+      _ ->
+        []
+    end)
+    |> MapSet.new()
+  end
+
+  defp period_owner?(%SheetRow{kind: :update, pending_remove?: false, target: target} = row) do
+    row_period_type(row) == to_string(target.period_type)
+  end
+
+  defp period_owner?(_row), do: false
+
+  defp add_period_conflict(form) do
+    AshPhoenix.Form.add_error(
+      form,
+      Ash.Error.Changes.InvalidAttribute.exception(
+        field: :period_type,
+        message: "already targeted for this period"
+      )
+    )
+  end
+
+  defp handle_sheet_apply_error(socket, error, validated, pending_removes, clean_rows) do
+    case unwrap_sheet_error(error) do
+      %SheetApplyError{kind: :submit, row_id: row_id, form: form} ->
+        rows =
+          (Enum.map(validated, fn row ->
+             if row.id == row_id, do: %{row | form: form}, else: row
+           end) ++ pending_removes ++ clean_rows)
+          |> Enum.sort_by(& &1.category_name)
+
+        {:noreply,
+         socket
+         |> assign(:sheet_rows, rows)
+         |> put_flash(:error, "We have a... discrepancy. Review the highlighted targets.")}
+
+      %SheetApplyError{kind: :destroy, row_id: row_id} ->
+        rows =
+          (Enum.map(pending_removes, fn row ->
+             if row.id == row_id, do: %{row | destroy_error?: true}, else: row
+           end) ++ validated ++ clean_rows)
+          |> Enum.sort_by(& &1.category_name)
+
+        {:noreply,
+         socket
+         |> assign(:sheet_rows, rows)
+         |> put_flash(:error, "We have a... discrepancy. Review the highlighted targets.")}
+
+      _ ->
+        {:noreply,
+         put_flash(socket, :error, "We have a... discrepancy. Review the highlighted targets.")}
+    end
+  end
+
+  defp unwrap_sheet_error(%SheetApplyError{} = error), do: error
+
+  defp unwrap_sheet_error(%{errors: errors}) when is_list(errors) do
+    Enum.find_value(errors, &unwrap_sheet_error/1)
+  end
+
+  defp unwrap_sheet_error(_error), do: nil
 
   defp destroy_pending_rows(rows, user) do
     Enum.reduce_while(rows, :ok, fn row, :ok ->
@@ -1011,22 +1112,20 @@ defmodule FinanceSmithWeb.BudgetsLive do
         :ok ->
           {:cont, :ok}
 
-        {:error, error} ->
-          Process.put(:sheet_apply_error, {:destroy_error, row, error})
-          {:halt, {:error, error}}
+        {:error, _error} ->
+          {:halt, {:error, SheetApplyError.exception(kind: :destroy, row_id: row.id)}}
       end
     end)
   end
 
   defp submit_validated_rows(rows) do
     Enum.reduce_while(rows, :ok, fn row, :ok ->
-      case AshPhoenix.Form.submit(row.form) do
+      case AshPhoenix.Form.submit(row.form, params: nil) do
         {:ok, _record} ->
           {:cont, :ok}
 
         {:error, form} ->
-          Process.put(:sheet_apply_error, {:submit_error, %{row | form: form}})
-          {:halt, {:error, form}}
+          {:halt, {:error, SheetApplyError.exception(kind: :submit, row_id: row.id, form: form)}}
       end
     end)
   end
@@ -1121,8 +1220,6 @@ defmodule FinanceSmithWeb.BudgetsLive do
   defp window_range_label(start_date, end_date) do
     "#{Calendar.strftime(start_date, "%b %d")} – #{Calendar.strftime(end_date, "%b %d, %Y")}"
   end
-
-  defp period_options, do: @period_options
 
   for {window, _label} <- @windows do
     defp parse_window(unquote(to_string(window))), do: {:ok, unquote(window)}

@@ -174,6 +174,21 @@ defmodule FinanceSmithWeb.BudgetsLiveTest do
       refute html =~ "$16.00"
       assert html =~ "Personal lens"
     end
+
+    test "submits the scope select through LiveView", %{conn: conn} do
+      user = register_user!()
+      seed_budget!(user)
+
+      {:ok, view, html} = conn |> log_in_user(user) |> live("/budgets")
+      refute html =~ "Personal lens"
+
+      html =
+        view
+        |> form("#view-scope-form", %{scope: "scope_personal"})
+        |> render_submit()
+
+      assert html =~ "Personal lens"
+    end
   end
 
   describe "drill-down" do
@@ -590,12 +605,12 @@ defmodule FinanceSmithWeb.BudgetsLiveTest do
       |> element(~s(button[phx-click="add_period_row"][phx-value-category-id="#{category.id}"]))
       |> render_click()
 
-      assert has_element?(view, "#sheet-row-new-#{category.id}_weekly")
+      assert has_element?(view, "#sheet-row-new-#{category.id}_1")
 
-      # Enter weekly target amount
+      # Enter weekly target amount. The row id is the sheet sequence, not the period.
       view
-      |> form("#sheet-row-new-#{category.id}_weekly", %{
-        "row_new_#{category.id}_weekly" => %{"amount" => "150", "period_type" => "weekly"}
+      |> form("#sheet-row-new-#{category.id}_1", %{
+        "row_new_#{category.id}_1" => %{"amount" => "150", "period_type" => "weekly"}
       })
       |> render_change()
 
@@ -631,15 +646,13 @@ defmodule FinanceSmithWeb.BudgetsLiveTest do
       |> element(~s(button[phx-click="add_period_row"][phx-value-category-id="#{category.id}"]))
       |> render_click()
 
-      assert has_element?(view, "#sheet-row-new-#{category.id}_weekly")
+      assert has_element?(view, "#sheet-row-new-#{category.id}_1")
 
       view
-      |> element(
-        ~s(button[phx-click="dismiss_sheet_row"][phx-value-id="new_#{category.id}_weekly"])
-      )
+      |> element(~s(button[phx-click="dismiss_sheet_row"][phx-value-id="new_#{category.id}_1"]))
       |> render_click()
 
-      refute has_element?(view, "#sheet-row-new-#{category.id}_weekly")
+      refute has_element?(view, "#sheet-row-new-#{category.id}_1")
     end
 
     test "highlights failing row when destroy fails and rolls back siblings", %{conn: conn} do
@@ -679,6 +692,161 @@ defmodule FinanceSmithWeb.BudgetsLiveTest do
       assert html =~ "Removal failed"
       # Sibling update rolled back
       assert Banking.get_budget_target_by_id!(keep.id, actor: user).amount == 50_000
+    end
+
+    test "keeps distinct row ids when a new row's period changes before adding another", %{
+      conn: conn
+    } do
+      user = register_user!()
+
+      %{category: category} =
+        seed_budget!(user, amount: 50_000, category: "Groceries", period_type: :monthly)
+
+      {:ok, view, _html} = conn |> log_in_user(user) |> live("/budgets")
+
+      view |> element("button", "Adjust Targets") |> render_click()
+
+      view
+      |> element(~s(button[phx-click="add_period_row"][phx-value-category-id="#{category.id}"]))
+      |> render_click()
+
+      first_id = "sheet-row-new-#{category.id}_1"
+      assert has_element?(view, "##{first_id}")
+
+      # Move the new row off its default period. The DOM id must stay put.
+      view
+      |> form("##{first_id}", %{
+        "row_new_#{category.id}_1" => %{"amount" => "10", "period_type" => "quarterly"}
+      })
+      |> render_change()
+
+      assert has_element?(view, "##{first_id}")
+      refute has_element?(view, "#sheet-row-new-#{category.id}_quarterly")
+
+      view
+      |> element(~s(button[phx-click="add_period_row"][phx-value-category-id="#{category.id}"]))
+      |> render_click()
+
+      second_id = "sheet-row-new-#{category.id}_2"
+      assert has_element?(view, "##{first_id}")
+      assert has_element?(view, "##{second_id}")
+
+      view
+      |> form("##{second_id}", %{
+        "row_new_#{category.id}_2" => %{"amount" => "20", "period_type" => "weekly"}
+      })
+      |> render_change()
+
+      html =
+        view
+        |> element(~s(button[phx-click="apply_sheet"]))
+        |> render_click()
+
+      assert html =~ "Targets updated. Inevitable."
+
+      targets =
+        Banking.list_budget_targets!(actor: user)
+        |> Enum.filter(&(&1.meta_category_id == category.id))
+
+      assert length(targets) == 3
+
+      by_period = Map.new(targets, &{&1.period_type, &1.amount})
+      assert by_period.monthly == 50_000
+      assert by_period.quarterly == 1_000
+      assert by_period.weekly == 2_000
+    end
+
+    test "applies the sheet when Enter is submitted from a row input", %{conn: conn} do
+      user = register_user!()
+      %{target: target} = seed_budget!(user, amount: 50_000, category: "Groceries")
+
+      {:ok, view, _html} = conn |> log_in_user(user) |> live("/budgets")
+
+      view |> element("button", "Adjust Targets") |> render_click()
+
+      html =
+        view
+        |> form("#sheet-row-#{target.id}", %{
+          "row_#{target.id}" => %{"amount" => "612.50", "period_type" => "monthly"}
+        })
+        |> render_submit()
+
+      assert html =~ "Targets updated. Inevitable."
+      assert Banking.get_budget_target_by_id!(target.id, actor: user).amount == 61_250
+    end
+
+    test "rejects retargeting a row onto a sibling period before apply", %{conn: conn} do
+      user = register_user!()
+      category = seed_meta_category!(user.household_id, "Groceries")
+      monthly = create_budget_target!(user, category, %{amount: 50_000, period_type: :monthly})
+      weekly = create_budget_target!(user, category, %{amount: 10_000, period_type: :weekly})
+
+      {:ok, view, _html} = conn |> log_in_user(user) |> live("/budgets")
+
+      view |> element("button", "Adjust Targets") |> render_click()
+
+      view
+      |> form("#sheet-row-#{monthly.id}", %{
+        "row_#{monthly.id}" => %{"amount" => "600", "period_type" => "weekly"}
+      })
+      |> render_change()
+
+      html =
+        view
+        |> element(~s(button[phx-click="apply_sheet"]))
+        |> render_click()
+
+      assert html =~ "already targeted for this period"
+      assert html =~ "We have a... discrepancy."
+      assert has_element?(view, "#sheet-row-#{monthly.id}")
+
+      monthly = Banking.get_budget_target_by_id!(monthly.id, actor: user)
+      weekly = Banking.get_budget_target_by_id!(weekly.id, actor: user)
+      assert monthly.period_type == :monthly
+      assert monthly.amount == 50_000
+      assert weekly.period_type == :weekly
+      assert weekly.amount == 10_000
+    end
+
+    test "add_period_row ignores a category id the actor cannot see", %{conn: conn} do
+      other = register_user!()
+      %{category: foreign} = seed_budget!(other, category: "Other Household Rent")
+
+      user = register_user!()
+      %{category: own, target: own_target} = seed_budget!(user, category: "Groceries")
+
+      {:ok, view, _html} = conn |> log_in_user(user) |> live("/budgets")
+
+      view |> element("button", "Adjust Targets") |> render_click()
+
+      render_click(view, "add_period_row", %{"category-id" => foreign.id})
+      render_click(view, "add_period_row", %{"category-id" => "not-a-category"})
+
+      refute has_element?(view, "#sheet-row-new-#{foreign.id}_1")
+      refute has_element?(view, "#sheet-row-new-#{own.id}_1")
+      assert has_element?(view, "#sheet-row-#{own_target.id}")
+      refute render(view) =~ "row_new_"
+    end
+
+    test "hides the add-period button once every period is claimed", %{conn: conn} do
+      user = register_user!()
+      %{category: category} = seed_budget!(user, category: "Groceries")
+
+      {:ok, view, _html} = conn |> log_in_user(user) |> live("/budgets")
+
+      view |> element("button", "Adjust Targets") |> render_click()
+
+      add_button =
+        ~s(button[phx-click="add_period_row"][phx-value-category-id="#{category.id}"])
+
+      assert has_element?(view, add_button)
+
+      for n <- 1..3 do
+        view |> element(add_button) |> render_click()
+        assert has_element?(view, "#sheet-row-new-#{category.id}_#{n}")
+      end
+
+      refute has_element?(view, add_button)
     end
   end
 
