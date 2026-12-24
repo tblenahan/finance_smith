@@ -1,0 +1,1 @@
+[exit: :low, format: "txt", ignore: [], only: [], ignore_files: [], include_mix_tasks: false, include_scripts: false, legacy_skips: false, out: nil, private: true, router: nil, skip: true, strict: false, summary: false, threshold: :low, verbose: false]

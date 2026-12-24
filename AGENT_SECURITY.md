@@ -104,3 +104,4 @@ When you implement a `[PLANNED]` control from that document, update **both** `SE
 10. Before adding a public provider webhook or callback, implement signature/JWT verification per `SECURITY.md`; never ship unverified enqueue endpoints.
 11. Run `mix audit` (alias for `mix deps.audit`) before committing changes to `mix.exs`. The `mix_audit` package is a dev dependency — run `mix deps.get` first if it is not yet compiled.
 12. Never add crypto or hashing dependencies unless they are well-audited libraries (e.g. `bcrypt_elixir`, `argon2_elixir`, `cloak`). Do not implement custom crypto.
+13. Run `mix sobelow --config` and `mix credo` when modifying Phoenix routes/LiveViews, Ash resources, or configuration. Never add new entries to `.sobelow-skips` without explicit security review and rationale.
