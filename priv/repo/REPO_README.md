@@ -9,10 +9,16 @@ All application tables live in the **`core`** schema. The `machine` schema is re
 ```mermaid
 erDiagram
     households ||--o{ users : "has many"
+    households ||--o{ meta_categories : "has many"
+    households ||--o{ category_mappings : "has many"
+    households ||--o{ budget_targets : "has many"
     users ||--o{ plaid_items : "has many"
     plaid_items ||--o{ accounts : "has many"
     accounts ||--o{ transactions : "has many"
     accounts }o--o| accounts : "duplicate of"
+    meta_categories ||--o{ category_mappings : "has many"
+    meta_categories ||--o{ budget_targets : "has many"
+    meta_categories ||--o{ transactions : "categorizes"
 
     households {
         uuid id PK
@@ -42,6 +48,7 @@ erDiagram
         binary encrypted_access_token "AshCloak AES-GCM"
         text institution_name
         timestamptz last_synced_at "nullable; set by complete_sync action"
+        timestamptz last_balance_synced_at "nullable; 24h paid balance fetch window claim"
         text next_cursor "nullable; Plaid cursor for transactions/sync"
         text status "active | error | disconnected"
         timestamp inserted_at
@@ -57,6 +64,7 @@ erDiagram
         text type
         text subtype
         bigint current_balance "integer cents; nullable"
+        bigint available_balance "integer cents; nullable"
         bigint credit_limit "integer cents; nullable; credit accounts only"
         text status "active | quarantined | hidden"
         uuid duplicate_of_id FK "self-ref, nullable"
@@ -64,10 +72,41 @@ erDiagram
         timestamp updated_at
     }
 
+    meta_categories {
+        uuid id PK
+        uuid household_id FK
+        text name
+        timestamp inserted_at
+        timestamp updated_at
+    }
+
+    category_mappings {
+        uuid id PK
+        uuid household_id FK
+        uuid meta_category_id FK
+        text provider
+        text source_category_token
+        boolean unreviewed
+        timestamp inserted_at
+        timestamp updated_at
+    }
+
+    budget_targets {
+        uuid id PK
+        uuid household_id FK
+        uuid meta_category_id FK
+        bigint amount "integer cents; >= 0"
+        text period_type "weekly | monthly | quarterly | yearly"
+        timestamp inserted_at
+        timestamp updated_at
+    }
+
     transactions {
         uuid id PK
         uuid account_id FK
+        uuid meta_category_id FK "nullable; ON DELETE SET NULL"
         text plaid_transaction_id UK
+        text pending_transaction_id "nullable; Plaid pending->posted correlation"
         bigint amount "integer cents; nullable"
         date date "NOT NULL, partition-ready"
         text merchant_name "nullable"
@@ -89,6 +128,9 @@ erDiagram
 | `FinanceSmith.Banking` | PlaidItem | `core.plaid_items` |
 | `FinanceSmith.Banking` | Account | `core.accounts` |
 | `FinanceSmith.Banking` | Transaction | `core.transactions` |
+| `FinanceSmith.Banking` | MetaCategory | `core.meta_categories` |
+| `FinanceSmith.Banking` | CategoryMapping | `core.category_mappings` |
+| `FinanceSmith.Banking` | BudgetTarget | `core.budget_targets` |
 
 ## Foreign Key Cascade Rules
 
@@ -98,7 +140,13 @@ erDiagram
 | `plaid_items.user_id` | CASCADE | Deleting a user removes all their Plaid connections |
 | `accounts.plaid_item_id` | CASCADE | Revoking a Plaid item removes its accounts |
 | `accounts.duplicate_of_id` | SET NULL | Removing the primary account clears the deduplication link |
+| `meta_categories.household_id` | CASCADE | Household taxonomy lives and dies with the household |
+| `category_mappings.household_id` | CASCADE | Provider mappings belong to the household |
+| `category_mappings.meta_category_id` | CASCADE | Removing a meta-category removes its provider token mappings |
+| `budget_targets.household_id` | CASCADE | Budget targets belong to the household |
+| `budget_targets.meta_category_id` | CASCADE | Removing a meta-category removes its budget targets |
 | `transactions.account_id` | CASCADE | Transactions live and die with their account |
+| `transactions.meta_category_id` | SET NULL | Deleting a meta-category uncategorizes transactions without losing ledger rows |
 
 ## Index Summary
 
@@ -112,9 +160,19 @@ erDiagram
 | `accounts` | `plaid_item_id` | btree | FK join performance |
 | `accounts` | `duplicate_of_id` | btree | FK join performance |
 | `accounts` | `(plaid_item_id, status)` | composite | ETL quarantine queries |
+| `meta_categories` | `(household_id, name)` | unique | Unique category name per household |
+| `meta_categories` | `household_id` | btree | FK join performance |
+| `category_mappings` | `(household_id, provider, source_category_token)` | unique | Unique provider token mapping per household |
+| `category_mappings` | `household_id` | btree | FK join performance |
+| `category_mappings` | `meta_category_id` | btree | FK join performance |
+| `budget_targets` | `(meta_category_id, period_type)` | unique | One target per period type on a meta-category |
+| `budget_targets` | `household_id` | btree | FK join performance |
+| `budget_targets` | `meta_category_id` | btree | FK join performance |
 | `transactions` | `plaid_transaction_id` | unique | Identity lookup (single-column; date dropped after migration) |
 | `transactions` | `account_id` | btree | FK join performance |
+| `transactions` | `meta_category_id` | btree | FK join performance |
 | `transactions` | `(account_id, date)` | composite | Date-range analytics |
+| `transactions` | `(meta_category_id, date)` | composite | Meta-category window filters and budget spend rollups |
 | `transactions` | `(date, amount)` | composite | Chart and aggregate queries |
 | `transactions` | `account_id WHERE is_pending` | partial | Sync reconciliation |
 | `transactions` | `metadata` | GIN | JSON metadata search |

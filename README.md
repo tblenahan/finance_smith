@@ -11,7 +11,7 @@ Finance Smith is a centralized, self-hosted household financial dashboard. It ag
 * **Data Ingestion:** Plaid API (via `plaid_elixir`)
 * **Background Jobs:** Oban — periodic and on-demand Plaid sync
 * **Archive:** Backblaze B2 (optional; gracefully degraded in dev)
-* **AI Development Support:** `usage_rules` (`AGENTS.md`, `.agents/skills/`, `.agents/agents/`)
+* **AI Development Support:** `usage_rules` (`AGENTS.md`, `.agents/rules/`, `.agents/skills/`, `.agents/agents/`, `.agents/environment.json`)
 
 ## Functional Requirements
 
@@ -19,14 +19,15 @@ Finance Smith is a centralized, self-hosted household financial dashboard. It ag
 * **Plaid Link & OAuth:** Connect institutions via Plaid Link; exchange public tokens and seed accounts in one flow.
 * **Transaction sync:** Cursor-based Plaid `/transactions/sync` via Oban workers, on-connect and every 30 minutes (cron). Raw JSON optionally archived to B2 before processing.
 * **Dashboard:** KPI tiles (net worth, assets/liabilities, 30-day inflow/outflow), scope selector (household / personal / per institution), ECharts cashflow and outflow-categories charts with timeframe tabs (1W, 1M, 3M, 6M, 9M, 1Y, All).
-* **Transaction ledger:** Keyset-paginated table with date-range, Plaid PFC category, merchant search filters, column sort, and URL query-param state — shared across Dashboard, Connection, and Account drill-down views.
+* **Transaction ledger:** Keyset-paginated table with date-range, household meta-category, merchant search filters, column sort, and URL query-param state — shared across Dashboard, Connection, and Account drill-down views.
+* **Category taxonomy & budget data layer:** Household-scoped `MetaCategory` and `CategoryMapping` normalization for Plaid PFC labels, plus date-windowed `BudgetTarget` spend/projection calculations.
 * **Authentication:** Registration (with household join flow), bcrypt passwords, optional TOTP MFA, 5-attempt lockout.
 * **Authorization:** Ash policies on all resources; household-scoped reads so all household members share banking data.
 
 ### Planned
 * **SimpleFIN ingestion** — no client module yet; Plaid only for now.
 * **Plaid webhook support** — sync is currently on-demand/cron only; no verified inbound webhook endpoint.
-* **Custom categories** — ledger uses Plaid PFC labels only; user-defined categories not yet implemented.
+* **Category & budget management UI** — household `MetaCategory`, `CategoryMapping`, and `BudgetTarget` resources exist; dedicated UI screens for remapping categories and managing budget targets are not yet built.
 * **Time-grain grouping** — no weekly/monthly aggregation tables in the UI yet; charts approximate this.
 * **B2 purge on disconnect** — database cascades exist; object-store cleanup for `plaid_sync/…` is not automated.
 

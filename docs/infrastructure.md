@@ -28,17 +28,22 @@ flowchart TB
     Repo[FinanceSmith.Repo]
     Vault[FinanceSmith.Vault]
     PubSub[Phoenix.PubSub]
+    PlaidFinch[FinanceSmith.PlaidFinch]
     B2Auth[B2.AuthServer]
     Oban[Oban]
     subgraph workers [Oban workers]
+      Sched[SyncScheduler Cron]
       Sync[SyncWorker]
       Proc[ProcessWorker]
     end
   end
 
   LiveView --> Repo
+  Oban --> Sched
+  Sched -->|enqueue| Sync
   Oban --> Sync
-  Sync --> PlaidAPI[Plaid API via plaid_elixir]
+  Sync --> PlaidFinch
+  PlaidFinch --> PlaidAPI[Plaid API via plaid_elixir]
   Sync --> B2[B2 upload optional]
   Sync --> Proc
   Proc --> B2
@@ -87,7 +92,7 @@ Domains are registered in [`config/config.exs`](../config/config.exs) as `ash_do
 | Domain | Module | Resources | Primary concern |
 |--------|--------|-----------|-----------------|
 | Identity | [`lib/finance_smith/identity.ex`](../lib/finance_smith/identity.ex) | `Household`, `User` | Registration, sign-in, MFA-related actions; code interface helpers on the domain |
-| Banking | [`lib/finance_smith/banking.ex`](../lib/finance_smith/banking.ex) | `PlaidItem`, `Account`, `Transaction` | Plaid-linked items, accounts, normalized transactions |
+| Banking | [`lib/finance_smith/banking.ex`](../lib/finance_smith/banking.ex) | `PlaidItem`, `Account`, `Transaction`, `MetaCategory`, `CategoryMapping`, `BudgetTarget` | Plaid-linked items, accounts, normalized transactions, household category taxonomy, and budget targets |
 
 **Encryption (summary):** [`FinanceSmith.Vault`](../lib/finance_smith/vault.ex) backs **AshCloak** on sensitive fields (for example Plaid access tokens and MFA-related user fields). Key material comes from `CLOAK_KEY`. Operational constraints (when to load decrypted values, logging bans) are in [SECURITY.md](../SECURITY.md) and [AGENT_SECURITY.md](../AGENT_SECURITY.md).
 
