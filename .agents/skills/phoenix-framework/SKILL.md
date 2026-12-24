@@ -8,15 +8,13 @@ metadata:
 <!-- usage-rules-skill-start -->
 ## Additional References
 
-- [ecto](references/ecto.md)
-- [elixir](references/elixir.md)
-- [html](references/html.md)
-- [liveview](references/liveview.md)
-- [phoenix](references/phoenix.md)
-- [phoenix_html](references/phoenix_html.md)
-- [phoenix_live_reload](references/phoenix_live_reload.md)
-- [phoenix_live_view](references/phoenix_live_view.md)
-- [oban](references/oban.md)
+### phoenix
+
+- [ecto](references/phoenix/ecto.md)
+- [elixir](references/phoenix/elixir.md)
+- [html](references/phoenix/html.md)
+- [liveview](references/phoenix/liveview.md)
+- [phoenix](references/phoenix/phoenix.md)
 
 ## Searching Documentation
 
@@ -26,15 +24,11 @@ mix usage_rules.search_docs "search term" -p phoenix -p phoenix_html -p phoenix_
 
 ## Available Mix Tasks
 
-- `mix compile.phoenix`
 - `mix phx` - Prints Phoenix help information
 - `mix phx.digest` - Digests and compresses static files
 - `mix phx.digest.clean` - Removes old versions of static assets.
 - `mix phx.gen` - Lists all available Phoenix generators
 - `mix phx.gen.auth` - Generates authentication logic for a resource
-- `mix phx.gen.auth.hashing_library`
-- `mix phx.gen.auth.injector`
-- `mix phx.gen.auth.migration`
 - `mix phx.gen.cert` - Generates a self-signed certificate for HTTPS testing
 - `mix phx.gen.channel` - Generates a Phoenix channel
 - `mix phx.gen.context` - Generates a context with functions around an Ecto schema
@@ -51,7 +45,5 @@ mix usage_rules.search_docs "search term" -p phoenix -p phoenix_html -p phoenix_
 - `mix phx.routes` - Prints all routes
 - `mix phx.server` - Starts applications and their servers
 - `mix compile.phoenix_live_view`
-- `mix phoenix_live_view.upgrade`
 - `mix oban.install` - Install and configure Oban for use in an application.
-- `mix oban.install.docs`
 <!-- usage-rules-skill-end -->

@@ -8,37 +8,48 @@ metadata:
 <!-- usage-rules-skill-start -->
 ## Additional References
 
-- [actions](references/actions.md)
-- [aggregates](references/aggregates.md)
-- [authorization](references/authorization.md)
-- [calculations](references/calculations.md)
-- [code_interfaces](references/code_interfaces.md)
-- [code_structure](references/code_structure.md)
-- [data_layers](references/data_layers.md)
-- [exist_expressions](references/exist_expressions.md)
-- [generating_code](references/generating_code.md)
-- [migrations](references/migrations.md)
-- [query_filter](references/query_filter.md)
-- [querying_data](references/querying_data.md)
-- [relationships](references/relationships.md)
-- [testing](references/testing.md)
-- [best_practices](references/best_practices.md)
-- [debugging_form_submissions](references/debugging_form_submissions.md)
-- [error_handling](references/error_handling.md)
-- [form_integration](references/form_integration.md)
-- [nested_forms](references/nested_forms.md)
-- [union_forms](references/union_forms.md)
-- [advanced_features](references/advanced_features.md)
-- [check_constraints](references/check_constraints.md)
-- [configuration](references/configuration.md)
-- [custom_indexes](references/custom_indexes.md)
-- [custom_sql_statements](references/custom_sql_statements.md)
-- [foreign_keys](references/foreign_keys.md)
-- [multitenancy](references/multitenancy.md)
-- [ash](references/ash.md)
-- [ash_cloak](references/ash_cloak.md)
-- [ash_phoenix](references/ash_phoenix.md)
-- [ash_postgres](references/ash_postgres.md)
+### ash
+
+- [ash](references/ash/ash.md)
+- [actions](references/ash/actions.md)
+- [aggregates](references/ash/aggregates.md)
+- [authorization](references/ash/authorization.md)
+- [calculations](references/ash/calculations.md)
+- [code_interfaces](references/ash/code_interfaces.md)
+- [code_structure](references/ash/code_structure.md)
+- [data_layers](references/ash/data_layers.md)
+- [exist_expressions](references/ash/exist_expressions.md)
+- [generating_code](references/ash/generating_code.md)
+- [migrations](references/ash/migrations.md)
+- [query_filter](references/ash/query_filter.md)
+- [querying_data](references/ash/querying_data.md)
+- [relationships](references/ash/relationships.md)
+- [signals](references/ash/signals.md)
+- [temporal](references/ash/temporal.md)
+- [testing](references/ash/testing.md)
+
+### ash_phoenix
+
+- [ash_phoenix](references/ash_phoenix/ash_phoenix.md)
+- [best_practices](references/ash_phoenix/best_practices.md)
+- [debugging_form_submissions](references/ash_phoenix/debugging_form_submissions.md)
+- [error_handling](references/ash_phoenix/error_handling.md)
+- [form_integration](references/ash_phoenix/form_integration.md)
+- [nested_forms](references/ash_phoenix/nested_forms.md)
+- [union_forms](references/ash_phoenix/union_forms.md)
+
+### ash_postgres
+
+- [ash_postgres](references/ash_postgres/ash_postgres.md)
+- [advanced_features](references/ash_postgres/advanced_features.md)
+- [best_practices](references/ash_postgres/best_practices.md)
+- [check_constraints](references/ash_postgres/check_constraints.md)
+- [configuration](references/ash_postgres/configuration.md)
+- [custom_indexes](references/ash_postgres/custom_indexes.md)
+- [custom_sql_statements](references/ash_postgres/custom_sql_statements.md)
+- [foreign_keys](references/ash_postgres/foreign_keys.md)
+- [migrations](references/ash_postgres/migrations.md)
+- [multitenancy](references/ash_postgres/multitenancy.md)
 
 ## Searching Documentation
 
@@ -70,8 +81,11 @@ mix usage_rules.search_docs "search term" -p ash -p ash_cloak -p ash_phoenix -p 
 - `mix ash.patch.extend` - Adds an extension or extensions to the given domain/resource
 - `mix ash.reset` - Runs all tear down & setup tasks for any extension on any resource/domain in your application.
 - `mix ash.rollback` - Runs all rollback tasks for any extension on any resource/domain in your application.
+- `mix ash.set.domains` - Dynamically discovers and updates Ash domains in config.exs
 - `mix ash.setup` - Runs all setup tasks for any extension on any resource/domain in your application.
+- `mix ash.signals` - Prints the signals of your application, and what emits and listens to them
 - `mix ash.tear_down` - Runs all tear_down tasks for any extension on any resource/domain in your application.
+- `mix compile.ash_signals`
 - `mix ash_phoenix.gen.html` - Generates a controller and HTML views for an existing Ash resource.
 - `mix ash_phoenix.gen.live` - Generates liveviews for a given domain and resource.
 - `mix ash_phoenix.install` - Installs AshPhoenix into a project. Should be called with `mix igniter.install ash_phoenix`
@@ -83,6 +97,5 @@ mix usage_rules.search_docs "search term" -p ash -p ash_cloak -p ash_phoenix -p 
 - `mix ash_postgres.migrate` - Runs the repository migrations for all repositories in the provided (or configured) domains
 - `mix ash_postgres.rollback` - Rolls back the repository migrations for all repositories in the provided (or configured) domains
 - `mix ash_postgres.setup_vector` - Sets up pgvector for AshPostgres
-- `mix ash_postgres.setup_vector.docs`
 - `mix ash_postgres.squash_snapshots` - Cleans snapshots folder, leaving only one snapshot per resource
 <!-- usage-rules-skill-end -->

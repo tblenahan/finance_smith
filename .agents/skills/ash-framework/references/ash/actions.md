@@ -6,6 +6,7 @@
   inside the same transaction.
 - Use hooks like `Ash.Changeset.after_transaction/2`, `Ash.Changeset.before_transaction/2` to add additional logic
   outside the transaction.
+- When other resources should react to an action, and your action doesn't depend on the return value, emit a signal with `emit` in the action (with `dynamic?: true` when you emit it yourself with `Ash.Signals.emit/4`) and listen to it in those resources, instead of calling them from a hook. See the signals rules.
 - Use action arguments for inputs that need validation
 - Use preparations to modify queries before execution
 - Preparations support `where` clauses for conditional execution
@@ -35,7 +36,7 @@ Validations ensure that data meets your business requirements before it gets pro
 
 Validations work on both changesets and queries. Built-in validations that support queries include:
 - `action_is`, `argument_does_not_equal`, `argument_equals`, `argument_in`
-- `compare`, `confirm`, `match`, `negate`, `one_of`, `present`, `string_length`
+- `byte_size`, `compare`, `confirm`, `match`, `negate`, `one_of`, `present`, `string_length`
 - Custom validations that implement the `supports/1` callback
 
 Common validation patterns:
@@ -148,6 +149,8 @@ end
     end
   end
   ```
+
+- **Validations that query the database** - `validate/3` runs when the changeset is built, outside the transaction. Implement `atomic/3` so the check runs in the data layer. If the check can't be an expression, use `before_action?: true`, which needs `require_atomic? false` on update and destroy actions.
 
 - **Avoid redundant validations** - Don't add validations that duplicate attribute constraints:
   ```elixir
@@ -296,6 +299,12 @@ end
 
   # Usage in resource:
   change {MyApp.Changes.ProcessOrder, []}
+  ```
+
+- **Guard external calls in the same hook phase** - `before_transaction` hooks run before `before_action` hooks, so a `before_action?: true` validation can't stop an external call in `before_transaction`. Put the guard in a `before_transaction` hook, in a change declared ahead of the call.
+  ```elixir
+  change {MyApp.Changes.EnsureCustomerActive, []}
+  change {MyApp.Changes.ReserveInventory, []}
   ```
 
 ## Atomic Changes
