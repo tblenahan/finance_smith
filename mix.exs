@@ -9,13 +9,32 @@ defmodule FinanceSmith.MixProject do
       start_permanent: Mix.env() == :prod,
       listeners: [Phoenix.CodeReloader],
       deps: deps(),
-      usage_rules: [
-        file: ".cursorrules",
-        usage_rules: :all
-      ],
+      usage_rules: usage_rules(),
       consolidate_protocols: Mix.env() != :dev,
       aliases: aliases(),
       elixirc_paths: elixirc_paths(Mix.env())
+    ]
+  end
+
+  defp usage_rules do
+    [
+      file: "AGENTS.md",
+      usage_rules: ["usage_rules:all"],
+      skills: [
+        location: ".agents/skills",
+        build: [
+          "ash-framework": [
+            description:
+              "Load when working with Ash domains, Ash.Resource modules, actions, policies, calculations, aggregates, AshCloak encryption, AshPostgres migrations/codegen, or AshPhoenix forms.",
+            usage_rules: [:ash, ~r/^ash_/]
+          ],
+          "phoenix-framework": [
+            description:
+              "Load when working with Phoenix LiveViews, HEEx templates, routers, plugs, controllers, or Oban background workers.",
+            usage_rules: [:phoenix, ~r/^phoenix_/, :oban]
+          ]
+        ]
+      ]
     ]
   end
 
