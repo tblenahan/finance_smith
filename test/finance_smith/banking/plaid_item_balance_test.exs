@@ -152,8 +152,11 @@ defmodule FinanceSmith.Banking.PlaidItemBalanceTest do
       other = register_user!()
       plaid_item = create_plaid_item!(owner)
 
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Banking.fetch_realtime_balances(plaid_item.id, actor: other)
+
       assert_raise Ash.Error.Forbidden, fn ->
-        Banking.fetch_realtime_balances(plaid_item.id, actor: other)
+        Banking.fetch_realtime_balances!(plaid_item.id, actor: other)
       end
     end
 
