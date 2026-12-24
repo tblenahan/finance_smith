@@ -14,8 +14,9 @@ defmodule FinanceSmith.Banking.Plaid do
 
   - **Balance endpoint:** `get_balance/1` (accounts/balance/get) triggers a
     real-time request to the institution and can take up to ~30s. The app
-    config sets `http_options: [recv_timeout: 30_000]` in `config/config.exs`;
-    do not rely on the default timeout.
+    config sets `adapter: Tesla.Adapter.Finch` with
+    `http_options: [name: FinanceSmith.PlaidFinch, receive_timeout: 30_000]` in
+    `config/config.exs`; do not rely on the default timeout.
   - **Sandbox fire_webhook:** `Sandbox.fire_webhook/1` requires both
     `webhook_type` and `webhook_code`, and the item must have a webhook URL
     configured at creation time. When creating a sandbox public token for

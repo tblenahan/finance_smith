@@ -14,6 +14,7 @@ defmodule FinanceSmith.Application do
       FinanceSmith.Repo,
       FinanceSmith.Vault,
       {Phoenix.PubSub, name: FinanceSmith.PubSub},
+      {Finch, name: FinanceSmith.PlaidFinch},
       FinanceSmith.DataLake.B2.AuthServer,
       {Oban, oban_config()},
       FinanceSmithWeb.Endpoint
