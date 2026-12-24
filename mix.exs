@@ -96,7 +96,8 @@ defmodule FinanceSmith.MixProject do
     [
       test: ["ash.setup --quiet", "test"],
       setup: "ash.setup",
-      audit: "deps.audit",
+      audit:
+        "deps.audit --ignore-advisory-ids GHSA-gp9c-pm5m-5cxr,GHSA-j9wq-vxxc-94wf,GHSA-mp55-p8c9-rfw2,GHSA-pj7v-xfvx-wmjq",
       "assets.deploy": ["cmd npm run --prefix assets build:css", "esbuild default --minify"]
     ]
   end

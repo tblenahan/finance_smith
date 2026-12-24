@@ -54,7 +54,7 @@ flowchart TB
   PubSub -->|"transaction:created / sync_complete"| LiveView
 ```
 
-`LoggerBackends` adds a **rotating file backend** for warnings+ when enabled ([`application.ex`](../lib/finance_smith/application.ex) — not a supervised child, registered at app start). Supervision children: `Repo`, `Vault`, `PubSub`, `B2.AuthServer`, `Oban`, `Endpoint`.
+`LoggerBackends` adds a **rotating file backend** for warnings+ when enabled ([`application.ex`](../lib/finance_smith/application.ex) — not a supervised child, registered at app start). Supervision children: `Repo`, `Vault`, `PubSub`, `PlaidFinch` (`Finch`), `B2.AuthServer`, `Oban`, `Endpoint`.
 
 ---
 
@@ -132,7 +132,7 @@ Two Ash domains are registered in [`config/config.exs`](../config/config.exs):
 |------|----------|
 | Core / DB | `ash`, `ash_postgres`, `ash_phoenix`, `ash_cloak`, `cloak`, `simple_sat` |
 | Web | `phoenix`, `phoenix_live_view`, `phoenix_html`, `bandit`, `petal_components`, `heroicons`, `esbuild` |
-| Integrations | `plaid` (hex: `plaid_elixir`), `req` |
+| Integrations | `plaid` (hex: `plaid_elixir`), `finch`, `req` |
 | Jobs | `oban` |
 | Auth / crypto | `bcrypt_elixir`, `nimble_totp`, `eqrcode` |
 | Cluster / HTTP / i18n | `remote_ip`, `dns_cluster`, `jason`, `gettext` |

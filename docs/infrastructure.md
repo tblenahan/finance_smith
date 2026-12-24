@@ -73,6 +73,7 @@ Processes started by [`FinanceSmith.Application`](../lib/finance_smith/applicati
 | `FinanceSmith.Repo` | PostgreSQL via Ecto/AshPostgres |
 | `FinanceSmith.Vault` | Cloak AES-GCM vault for encrypted Ash attributes |
 | `Phoenix.PubSub` | Real-time and LiveView messaging |
+| `FinanceSmith.PlaidFinch` | Supervised Finch (`Mint`) HTTP pool for Plaid Tesla requests |
 | `FinanceSmith.DataLake.B2.AuthServer` | Holds B2 auth token in memory; refreshes on 401 |
 | `Oban` | Background jobs (`:data_lake` queue, pruner plugin) |
 | `FinanceSmithWeb.Endpoint` | HTTP server (Bandit), sessions, LiveView |

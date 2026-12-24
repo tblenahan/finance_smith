@@ -220,7 +220,11 @@ Any other reverse proxy (nginx, Caddy, Traefik, etc.) that correctly sets `x-for
 
 ### `[ACTIVE]` Elixir dependency auditing
 
-Run `mix audit` (alias for `mix deps.audit`, provided by the `mix_audit` dev dependency) to surface known CVEs in dependencies. Run it before modifying `mix.exs` and patch within a reasonable window. The project has no in-repo CI yet; run `mix audit` manually in your workflow.
+Run `mix audit` (alias for `mix deps.audit`, provided by the `mix_audit` dev dependency) and `mix hex.audit` to surface known CVEs in dependencies. Run them before modifying `mix.exs` and patch within a reasonable window. The project has no in-repo CI yet; run `mix audit` manually in your workflow.
+
+Reviewed upstream exceptions:
+- **`hackney 1.25.0` (`GHSA-gp9c-pm5m-5cxr`, `GHSA-j9wq-vxxc-94wf`, `GHSA-mp55-p8c9-rfw2`, `GHSA-pj7v-xfvx-wmjq`):** Retained in `mix.lock` solely because `plaid_elixir 3.4.0` declares a compile-time `{:hackney, "~> 1.18"}` dependency (upstream patched in breaking major `hackney 4.0.1`). At runtime, `:plaid` is configured in `config/config.exs` to execute over `Tesla.Adapter.Finch` (`FinanceSmith.PlaidFinch`, backed by patched `Mint 1.12+`), so `hackney` is never called in production or development traffic. Those four advisory IDs are scoped in the `mix audit` alias until `plaid_elixir` drops its `hackney ~> 1.18` constraint.
+- **`cloak 1.1.4` (`EEF-CVE-2026-95105` in `mix hex.audit`):** Applies exclusively to unauthenticated `Cloak.Ciphers.AES.CTR`. `FinanceSmith.Vault` exclusively uses authenticated `Cloak.Ciphers.AES.GCM` (`AGENT_SECURITY.md`), which enforces AEAD authentication tags and is unaffected.
 
 ### `[ACTIVE]` Static security & code analysis (Sobelow & Credo)
 
