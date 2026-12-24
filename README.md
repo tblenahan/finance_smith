@@ -11,7 +11,7 @@ Finance Smith is a centralized, self-hosted household financial dashboard. It ag
 * **Data Ingestion:** Plaid API (via `plaid_elixir`)
 * **Background Jobs:** Oban — periodic and on-demand Plaid sync
 * **Archive:** Backblaze B2 (optional; gracefully degraded in dev)
-* **AI Development Support:** `usage_rules`
+* **AI Development Support:** `usage_rules` (`AGENTS.md`, `.agents/skills/`, `.agents/agents/`)
 
 ## Functional Requirements
 
