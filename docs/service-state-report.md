@@ -65,7 +65,7 @@ Two Ash domains are registered in [`config/config.exs`](../config/config.exs):
 | Domain | Resources | Notes |
 |--------|-----------|--------|
 | `FinanceSmith.Identity` | `Household`, `User` | `register`, `register_and_join`, sign-in, MFA, lockout; KPI loads via `get_*_with_kpis` ([`identity.ex`](../lib/finance_smith/identity.ex)). |
-| `FinanceSmith.Banking` | `PlaidItem`, `Account`, `Transaction` | Plaid-centric schema; migrations and ERD notes in [priv/repo/REPO_README.md](../priv/repo/REPO_README.md). |
+| `FinanceSmith.Banking` | `PlaidItem`, `Account`, `Transaction`, `MetaCategory`, `CategoryMapping`, `BudgetTarget` | Plaid-centric schema, household category taxonomy, and date-windowed budget targets; migrations and ERD notes in [priv/repo/REPO_README.md](../priv/repo/REPO_README.md). |
 
 **Encryption:** AshCloak + Cloak vault ([`vault.ex`](../lib/finance_smith/vault.ex)) — `PlaidItem.access_token`, `User.mfa_secret` / `recovery_codes`. Keys from `CLOAK_KEY` (prod enforced in [`config/runtime.exs`](../config/runtime.exs)).
 
@@ -73,7 +73,7 @@ Two Ash domains are registered in [`config/config.exs`](../config/config.exs):
 
 **Aggregates and KPIs:** `User` and `Household` expose `total_assets`, `total_liabilities`, `outflow_30d`, `inflow_30d`, and active Plaid stream counts; `PlaidItem` exposes per-item KPI sums/counts for dashboard tiles. Calculations such as `total_net_worth` are expression-based on loaded aggregates.
 
-**`Account`:** `status` (`AccountStatus`), optional `duplicate_of` self-reference for deduplication; `:read_for_ui` excludes soft-linked duplicates (default `:read` is system-facing). **`Transaction`:** custom indexes (including GIN on `metadata`, category and date composites); default `:read` is system-facing (no duplicate-account filter); UI reads `:list` (keyset, filters) and `:for_chart` (capped row window) exclude transactions on accounts with `duplicate_of_id` set. **`MetaCategory`** and **`CategoryMapping`** provide the household-scoped taxonomy; filter dropdowns are populated from `MetaCategory` rather than from `Transaction` directly.
+**`Account`:** `status` (`AccountStatus`), optional `duplicate_of` self-reference for deduplication; `:read_for_ui` excludes soft-linked duplicates (default `:read` is system-facing). **`Transaction`:** custom indexes (including GIN on `metadata`, category and date composites); default `:read` is system-facing (no duplicate-account filter); UI reads `:list` (keyset, filters) and `:for_chart` (capped row window) exclude transactions on accounts with `duplicate_of_id` set. **`MetaCategory`** and **`CategoryMapping`** provide the household-scoped taxonomy; filter dropdowns are populated from `MetaCategory` rather than from `Transaction` directly. **`BudgetTarget`** attaches date-windowed spend, scaled target, and projected spend calculations (`:for_window`) to a household `MetaCategory`.
 
 **Banking** code interfaces in [`banking.ex`](../lib/finance_smith/banking.ex):
 
@@ -85,10 +85,14 @@ Two Ash domains are registered in [`config/config.exs`](../config/config.exs):
 | `get_plaid_item_summary_by_id/1` | `PlaidItem :read_for_ui` — excludes `access_token`; prefer for all LiveViews |
 | `list_active_plaid_items/0` | `PlaidItem :list_active` — excludes `access_token`; prefer for listings |
 | `get_plaid_item_kpis/1` | `PlaidItem` primary `:read` with KPI aggregate loads — **includes decryptable `access_token`; use only in system contexts** |
+| `fetch_realtime_balances/1` | `PlaidItem :fetch_realtime_balances`, `get_by: [:id]` — actor-authorized real-time balance refresh (scoped token load inside `FetchRealtimeBalances`) |
 | `get_account_by_id/1` | `Account :read_for_ui`, `get_by: [:id]` — excludes soft-linked duplicate accounts; prefer for LiveViews |
+| `list_accounts/0` | `Account :read_for_ui` — excludes soft-linked duplicate accounts |
 | `list_transactions/1` | `Transaction :list` (keyset, filterable) — excludes transactions on duplicate-linked accounts |
-| `list_meta_categories/1` | `MetaCategory :read` — household-scoped category list for filter dropdowns |
 | `list_transactions_for_chart/1` | `Transaction :for_chart` — excludes transactions on duplicate-linked accounts |
+| `list_meta_categories/1`, `get_meta_category_by_id/1`, `update_meta_category/2`, `destroy_meta_category/1` | `MetaCategory` household-scoped CRUD / filter interfaces |
+| `list_budget_targets/1`, `get_budget_target_by_id/1`, `create_budget_target/2`, `update_budget_target/2`, `destroy_budget_target/1`, `list_budget_targets_for_window/1` | `BudgetTarget` household-scoped CRUD and `:for_window` spend/projection metrics |
+| `list_category_mappings/1`, `destroy_category_mapping/1` | `CategoryMapping` household-scoped read interface (writes are system-only) |
 
 **Identity** code interfaces in [`identity.ex`](../lib/finance_smith/identity.ex):
 
