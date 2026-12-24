@@ -222,6 +222,10 @@ Any other reverse proxy (nginx, Caddy, Traefik, etc.) that correctly sets `x-for
 
 Run `mix audit` (alias for `mix deps.audit`, provided by the `mix_audit` dev dependency) to surface known CVEs in dependencies. Run it before modifying `mix.exs` and patch within a reasonable window. The project has no in-repo CI yet; run `mix audit` manually in your workflow.
 
+### `[ACTIVE]` Static security & code analysis (Sobelow & Credo)
+
+Run `mix sobelow --config` (`sobelow` dev/test dependency, configured via `.sobelow-conf` and fingerprinted baseline `.sobelow-skips`) and `mix credo` (`credo` dev/test dependency, configured via `.credo.exs` including `UnsafeToAtom` and `IoInspect` checks) to catch new XSS, SQL injection, unsafe deserialization, atom-exhaustion, or secret-logging regressions before opening pull requests. Reviewed baseline exceptions in `.sobelow-skips` correspond to documented architecture choices (reverse-proxy TLS termination via `config/runtime.exs`, Backblaze B2's required `X-Bz-Content-Sha1` upload header, startup `LOG_DIR` creation, server-rendered TOTP QR SVGs, and not-yet-implemented browser `Content-Security-Policy` headers).
+
 ### `[ACTIVE]` OS security patching
 
 Enable automated security updates on the deployment host where your distribution supports it.

@@ -1,0 +1,6 @@
+Config.CSP: Missing Content-Security-Policy,lib/finance_smith_web/router.ex:10,22FB742
+Config.HTTPS: HTTPS Not Enabled,config/prod.exs:0,2B5C077
+Crypto.WeakHash: Weak or Inappropriate Hash,lib/finance_smith/data_lake/b2.ex:47,2D96F34
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/finance_smith/application.ex:34,50F7AA0
+XSS.Raw: XSS,lib/finance_smith_web/components/ui_component_reference.ex:381,1E2A379
+XSS.Raw: XSS,lib/finance_smith_web/live/mfa_setup_live.ex:63,52FF1FC

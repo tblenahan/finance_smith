@@ -50,6 +50,8 @@ defmodule FinanceSmith.MixProject do
   defp deps do
     [
       {:mix_audit, "~> 2.1", only: [:dev, :test], runtime: false},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
       {:decimal, "~> 3.0", override: true},
       {:sourceror, "~> 1.8", only: [:dev, :test]},
       {:lazy_html, ">= 0.0.0", only: :test},

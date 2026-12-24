@@ -137,7 +137,7 @@ Two Ash domains are registered in [`config/config.exs`](../config/config.exs):
 | Auth / crypto | `bcrypt_elixir`, `nimble_totp`, `eqrcode` |
 | Cluster / HTTP / i18n | `remote_ip`, `dns_cluster`, `jason`, `gettext` |
 | Telemetry / logging | `telemetry_metrics`, `telemetry_poller`, `logger_file_backend`, `logger_backends` |
-| Dev / codegen / test | `igniter`, `usage_rules`, `phoenix_live_reload`, `sourceror`, `lazy_html`, `mox` |
+| Dev / codegen / test | `igniter`, `usage_rules`, `credo`, `sobelow`, `mix_audit`, `phoenix_live_reload`, `sourceror`, `lazy_html`, `mox` |
 
 **Client (npm):** ECharts and related assets under `assets/` (bundled for charts). **Elixir:** `~> 1.19`. **Not listed:** SimpleFIN client library.
 
