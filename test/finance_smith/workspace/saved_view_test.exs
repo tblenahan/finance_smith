@@ -1,6 +1,7 @@
 defmodule FinanceSmith.Workspace.SavedViewTest do
   use FinanceSmith.DataCase, async: true
 
+  alias AshAi.Tool.{Execution, Schema}
   alias FinanceSmith.Identity
   alias FinanceSmith.Identity.User
   alias FinanceSmith.Workspace
@@ -75,7 +76,7 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
       assert {:error, %Ash.Error.Forbidden{}} = Workspace.create_saved_view(attrs)
       assert {:error, %Ash.Error.Forbidden{}} = Workspace.upsert_saved_view(attrs)
 
-      homeless_actor = %User{user | household_id: nil}
+      homeless_actor = struct!(user, household_id: nil)
 
       assert {:error, %Ash.Error.Forbidden{}} =
                Workspace.create_saved_view(attrs, actor: homeless_actor)
@@ -110,6 +111,143 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
                  %{name: "Q2 Cashflow", template_id: :spend_trend},
                  actor: user
                )
+    end
+
+    test "rejects invalid template_id and invalid scope values across create, upsert, and update" do
+      user = register_user!()
+
+      existing =
+        Workspace.create_saved_view!(
+          %{name: "Enum Target", template_id: :budget_pacing},
+          actor: user
+        )
+
+      for bad_template <- [:unknown_template, "not_a_template"] do
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.create_saved_view(
+                   %{name: "Bad Template Create", template_id: bad_template},
+                   actor: user
+                 )
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.upsert_saved_view(
+                   %{name: "Bad Template Upsert", template_id: bad_template},
+                   actor: user
+                 )
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.update_saved_view(
+                   existing,
+                   %{template_id: bad_template},
+                   actor: user
+                 )
+      end
+
+      for bad_scope <- [:public, :global, "everyone"] do
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.create_saved_view(
+                   %{name: "Bad Scope Create", template_id: :budget_pacing, scope: bad_scope},
+                   actor: user
+                 )
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.upsert_saved_view(
+                   %{name: "Bad Scope Upsert", template_id: :budget_pacing, scope: bad_scope},
+                   actor: user
+                 )
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.update_saved_view(
+                   existing,
+                   %{scope: bad_scope},
+                   actor: user
+                 )
+      end
+    end
+
+    test "prevents user_id or household_id ownership spoofing on create, upsert_saved_view, and update" do
+      actor = register_user!()
+      victim = register_user!()
+
+      existing =
+        Workspace.create_saved_view!(
+          %{name: "Actor Owned", template_id: :budget_pacing},
+          actor: actor
+        )
+
+      # Direct user_id / household_id inputs are rejected as unaccepted action inputs
+      for spoof_attrs <- [
+            %{user_id: victim.id},
+            %{household_id: victim.household_id},
+            %{user_id: victim.id, household_id: victim.household_id}
+          ] do
+        create_attrs =
+          Map.merge(%{name: "Spoof Create", template_id: :spend_trend}, spoof_attrs)
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.create_saved_view(create_attrs, actor: actor)
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.upsert_saved_view(create_attrs, actor: actor)
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.update_saved_view(existing, spoof_attrs, actor: actor)
+      end
+
+      # Even when unknown inputs are skipped, ownership stays bound to the authenticated actor
+      created =
+        SavedView
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "Skipped Spoof Create",
+            template_id: :spend_trend,
+            user_id: victim.id,
+            household_id: victim.household_id
+          },
+          actor: actor,
+          skip_unknown_inputs: :*
+        )
+        |> Ash.create!()
+
+      assert created.user_id == actor.id
+      assert created.household_id == actor.household_id
+
+      upserted =
+        SavedView
+        |> Ash.Changeset.for_create(
+          :upsert_saved_view,
+          %{
+            name: "Skipped Spoof Create",
+            template_id: :cashflow_sankey,
+            user_id: victim.id,
+            household_id: victim.household_id
+          },
+          actor: actor,
+          skip_unknown_inputs: :*
+        )
+        |> Ash.create!()
+
+      assert upserted.id == created.id
+      assert upserted.user_id == actor.id
+      assert upserted.household_id == actor.household_id
+
+      updated =
+        created
+        |> Ash.Changeset.for_update(
+          :update,
+          %{
+            name: "Still Actor Owned",
+            user_id: victim.id,
+            household_id: victim.household_id
+          },
+          actor: actor,
+          skip_unknown_inputs: :*
+        )
+        |> Ash.update!()
+
+      assert updated.user_id == actor.id
+      assert updated.household_id == actor.household_id
     end
   end
 
@@ -313,6 +451,72 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
       assert only_id == initial.id
     end
 
+    test "repeat upsert omitting optional fields preserves existing pinned, scope, and params values" do
+      user = register_user!()
+
+      initial =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Household Pacing",
+            template_id: :budget_pacing,
+            params: %{"months" => 3, "category" => "Groceries"},
+            pinned: true,
+            scope: :household
+          },
+          actor: user
+        )
+
+      # Repeat upsert passing only name, template_id, and params preserves pinned: true and scope: :household
+      params_updated =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Household Pacing",
+            template_id: :budget_pacing,
+            params: %{"months" => 6, "category" => "Groceries"}
+          },
+          actor: user
+        )
+
+      assert params_updated.id == initial.id
+      assert params_updated.params == %{"months" => 6, "category" => "Groceries"}
+      assert params_updated.pinned == true
+      assert params_updated.scope == :household
+
+      # Repeat upsert omitting params as well preserves existing params, pinned, and scope
+      template_only_updated =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Household Pacing",
+            template_id: :spend_trend
+          },
+          actor: user
+        )
+
+      assert template_only_updated.id == initial.id
+      assert template_only_updated.template_id == :spend_trend
+      assert template_only_updated.params == %{"months" => 6, "category" => "Groceries"}
+      assert template_only_updated.pinned == true
+      assert template_only_updated.scope == :household
+
+      # Explicitly passing default values (pinned: false, scope: :personal, params: %{}) still updates them
+      explicitly_reset =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Household Pacing",
+            template_id: :spend_trend,
+            params: %{},
+            pinned: false,
+            scope: :personal
+          },
+          actor: user
+        )
+
+      assert explicitly_reset.id == initial.id
+      assert explicitly_reset.params == %{}
+      assert explicitly_reset.pinned == false
+      assert explicitly_reset.scope == :personal
+    end
+
     test "same name upserted by a second actor creates an independent row without clobbering the first" do
       owner = register_user!()
       peer = share_household!(owner, register_user!())
@@ -483,20 +687,88 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
     end
   end
 
-  describe "AshAi domain tool exposure" do
-    test "exposes :upsert_saved_view and :list_saved_views on FinanceSmith.Workspace" do
+  describe "AshAi domain tool exposure, JSON Schema descriptions, and bounded pagination" do
+    test "exposes exact tool set [:upsert_saved_view, :list_saved_views] with JSON Schema descriptions" do
+      user = register_user!()
       tools = AshAi.Info.tools(FinanceSmith.Workspace)
       by_name = Map.new(tools, &{&1.name, &1})
 
-      assert Map.has_key?(by_name, :upsert_saved_view)
+      assert MapSet.new(Map.keys(by_name)) == MapSet.new([:upsert_saved_view, :list_saved_views])
+
       assert by_name.upsert_saved_view.resource == SavedView
       assert by_name.upsert_saved_view.action == :upsert_saved_view
-      assert is_binary(by_name.upsert_saved_view.description)
+      assert by_name.upsert_saved_view.description =~ "preserving existing optional fields"
 
-      assert Map.has_key?(by_name, :list_saved_views)
       assert by_name.list_saved_views.resource == SavedView
-      assert by_name.list_saved_views.action == :read
-      assert is_binary(by_name.list_saved_views.description)
+      assert by_name.list_saved_views.action == :list
+      assert by_name.list_saved_views.description =~ "50"
+
+      # Unauthenticated callers do not get the write tool exposed
+      unauthed_names =
+        AshAi.exposed_tools(otp_app: :finance_smith)
+        |> MapSet.new(& &1.name)
+
+      refute MapSet.member?(unauthed_names, :upsert_saved_view)
+
+      exposed =
+        AshAi.exposed_tools(otp_app: :finance_smith, actor: user)
+        |> Map.new(&{&1.name, &1})
+
+      assert MapSet.new(Map.keys(exposed)) == MapSet.new([:upsert_saved_view, :list_saved_views])
+
+      upsert_schema = Schema.for_tool(exposed.upsert_saved_view, strict?: false)
+      input_props = get_in(upsert_schema, ["properties", "input", "properties"])
+
+      assert input_props["name"]["description"] =~ "Unique per-user display name"
+      assert input_props["template_id"]["description"] =~ "budget_pacing"
+      assert input_props["template_id"]["description"] =~ "anomaly_inbox"
+      assert input_props["params"]["description"] =~ "16 KB"
+      assert input_props["pinned"]["description"] =~ "pin"
+      assert input_props["scope"]["description"] =~ "personal"
+      assert input_props["scope"]["description"] =~ "household"
+
+      list_schema = Schema.for_tool(exposed.list_saved_views, strict?: false)
+      assert get_in(list_schema, ["properties", "limit", "default"]) == 20
+    end
+
+    test "bounds :list_saved_views pagination to default_limit 20 and max_page_size 50" do
+      user = register_user!()
+
+      for idx <- 1..55 do
+        Workspace.create_saved_view!(
+          %{
+            name: "Bounded View #{String.pad_leading(Integer.to_string(idx), 2, "0")}",
+            template_id: :transaction_sheet,
+            pinned: idx == 55
+          },
+          actor: user
+        )
+      end
+
+      default_page = Workspace.list_saved_views_paginated!(actor: user)
+      assert %Ash.Page.Keyset{results: default_results, more?: true} = default_page
+      assert length(default_results) == 20
+      assert hd(default_results).pinned == true
+
+      clamped_page = Workspace.list_saved_views_paginated!(actor: user, page: [limit: 500])
+      assert %Ash.Page.Keyset{results: clamped_results, more?: true} = clamped_page
+      assert length(clamped_results) == 50
+
+      exposed_list_tool =
+        AshAi.exposed_tools(otp_app: :finance_smith, actor: user)
+        |> Enum.find(&(&1.name == :list_saved_views))
+
+      assert {:ok, decoded, _raw} =
+               Execution.run(
+                 exposed_list_tool,
+                 %{"limit" => 500},
+                 %{actor: user},
+                 encode?: false
+               )
+
+      assert decoded["limit"] == 50
+      assert decoded["has_more"] == true
+      assert length(decoded["results"]) == 50
     end
   end
 end
