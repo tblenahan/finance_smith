@@ -39,7 +39,7 @@ end
 
 config :finance_smith,
   ecto_repos: [FinanceSmith.Repo],
-  ash_domains: [FinanceSmith.Identity, FinanceSmith.Banking]
+  ash_domains: [FinanceSmith.Identity, FinanceSmith.Banking, FinanceSmith.Workspace]
 
 config :finance_smith, FinanceSmithWeb.Endpoint,
   adapter: Bandit.PhoenixAdapter,
@@ -65,7 +65,9 @@ config :ash,
     AshPostgres.TimestamptzUsec,
     FinanceSmith.Banking.Types.PlaidItemStatus,
     FinanceSmith.Banking.Types.AccountStatus,
-    FinanceSmith.Banking.Types.PeriodType
+    FinanceSmith.Banking.Types.PeriodType,
+    FinanceSmith.Workspace.Types.PendingChangeStatus,
+    FinanceSmith.Workspace.Types.PendingChangeActionName
   ]
 
 config :spark,
@@ -90,7 +92,9 @@ config :spark,
         :identities
       ]
     ],
-    "Ash.Domain": [section_order: [:resources, :policies, :authorization, :domain, :execution]]
+    "Ash.Domain": [
+      section_order: [:tools, :resources, :policies, :authorization, :domain, :execution]
+    ]
   ]
 
 config :finance_smith, Oban,

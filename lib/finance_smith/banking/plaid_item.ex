@@ -18,7 +18,7 @@ defmodule FinanceSmith.Banking.PlaidItem do
 
   cloak do
     vault(FinanceSmith.Vault)
-    attributes([:access_token])
+    attributes [:access_token]
   end
 
   actions do

@@ -59,6 +59,7 @@ defmodule FinanceSmith.MixProject do
       {:simple_sat, "~> 0.1"},
       {:ash_postgres, "~> 2.0"},
       {:ash, "~> 3.0"},
+      {:ash_ai, "~> 1.5"},
       {:ash_cloak, "~> 0.5.0"},
       {:cloak, "~> 1.1"},
       {:plaid, "~> 3.0", hex: :plaid_elixir},
