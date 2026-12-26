@@ -17,7 +17,7 @@ defmodule FinanceSmith.Identity.User do
 
   cloak do
     vault(FinanceSmith.Vault)
-    attributes([:mfa_secret, :recovery_codes])
+    attributes [:mfa_secret, :recovery_codes]
   end
 
   actions do
