@@ -13,17 +13,24 @@ defmodule FinanceSmith.Workspace.SavedView.Validations.ValidateJsonParams do
   @impl true
   def validate(changeset, _opts, _context) do
     case Ash.Changeset.get_attribute(changeset, :params) do
-      nil ->
-        :ok
-
-      params when is_map(params) and not is_struct(params) ->
-        with :ok <- validate_map(params, 1) do
-          validate_encoded_size(params)
-        end
-
-      _other ->
-        {:error, field: :params, message: "must be a plain JSON-serializable map"}
+      nil -> :ok
+      params -> validate_payload(params)
     end
+  end
+
+  @doc """
+  Validates that `params` is a plain JSON-serializable map within depth (8)
+  and encoded size (16 KB) limits.
+  """
+  @spec validate_payload(term()) :: :ok | {:error, keyword()}
+  def validate_payload(params) when is_map(params) and not is_struct(params) do
+    with :ok <- validate_map(params, 1) do
+      validate_encoded_size(params)
+    end
+  end
+
+  def validate_payload(_other) do
+    {:error, field: :params, message: "must be a plain JSON-serializable map"}
   end
 
   defp validate_map(_map, depth) when depth > @max_depth do

@@ -16,7 +16,12 @@ defmodule FinanceSmith.Workspace.SavedView.Changes.SetUpsertFields do
           field not in changeset.defaults
       end)
 
-    upsert_fields = [:template_id | provided_optional] ++ [:updated_at]
-    Ash.Changeset.set_context(changeset, %{private: %{upsert_fields: upsert_fields}})
+    params_supplied? = :params in provided_optional
+    upsert_fields = [:template_id, :schema_version | provided_optional] ++ [:updated_at]
+
+    Ash.Changeset.set_context(changeset, %{
+      saved_view_params_supplied?: params_supplied?,
+      private: %{upsert_fields: upsert_fields}
+    })
   end
 end

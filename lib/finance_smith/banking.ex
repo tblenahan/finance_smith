@@ -1,5 +1,11 @@
 defmodule FinanceSmith.Banking do
-  use Ash.Domain
+  use Ash.Domain, extensions: [AshAi]
+
+  tools do
+    tool :query_transactions, FinanceSmith.Banking.Transaction, :query_transactions,
+      description:
+        "Query transactions visible to the current user (household or personal scope) with bounded rows (default limit 25, max 100) and whole-dataset Postgres totals (total_count, total_amount_sum in Plaid-signed USD dollars where positive = outflow/spend and negative = inflow/refund)."
+  end
 
   resources do
     resource FinanceSmith.Banking.PlaidItem do
@@ -36,6 +42,8 @@ defmodule FinanceSmith.Banking do
 
     resource FinanceSmith.Banking.Transaction do
       define :list_transactions, action: :list
+      define :list_transaction_sheet, action: :sheet
+      define :query_transactions, action: :query_transactions
 
       # Lightweight read for chart rendering — no pagination.
       define :list_transactions_for_chart, action: :for_chart

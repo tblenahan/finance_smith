@@ -2,7 +2,10 @@ defmodule FinanceSmith.Workspace.SavedView do
   use Ash.Resource,
     domain: FinanceSmith.Workspace,
     data_layer: AshPostgres.DataLayer,
+    notifiers: [Ash.Notifier.PubSub],
     authorizers: [Ash.Policy.Authorizer]
+
+  alias FinanceSmith.Workspace.ViewRegistry
 
   postgres do
     table "saved_views"
@@ -21,7 +24,7 @@ defmodule FinanceSmith.Workspace.SavedView do
     create :create do
       primary? true
       accept [:name, :template_id, :params, :pinned, :scope]
-      validate FinanceSmith.Workspace.SavedView.Validations.ValidateJsonParams
+      change FinanceSmith.Workspace.SavedView.Changes.NormalizeAndStampParams
       change FinanceSmith.Workspace.SavedView.Changes.StampActorOwnership
     end
 
@@ -30,8 +33,8 @@ defmodule FinanceSmith.Workspace.SavedView do
       accept [:name, :template_id, :params, :pinned, :scope]
       upsert? true
       upsert_identity :unique_user_saved_view_name
-      validate FinanceSmith.Workspace.SavedView.Validations.ValidateJsonParams
       change FinanceSmith.Workspace.SavedView.Changes.SetUpsertFields
+      change FinanceSmith.Workspace.SavedView.Changes.NormalizeAndStampParams
       change FinanceSmith.Workspace.SavedView.Changes.StampActorOwnership
     end
 
@@ -50,7 +53,7 @@ defmodule FinanceSmith.Workspace.SavedView do
       primary? true
       require_atomic? false
       accept [:name, :template_id, :params, :pinned, :scope]
-      validate FinanceSmith.Workspace.SavedView.Validations.ValidateJsonParams
+      change FinanceSmith.Workspace.SavedView.Changes.NormalizeAndStampParams
     end
   end
 
@@ -72,6 +75,24 @@ defmodule FinanceSmith.Workspace.SavedView do
     end
   end
 
+  pub_sub do
+    module FinanceSmithWeb.Endpoint
+    prefix "saved_view"
+
+    publish_all :create, ["user", :user_id]
+    publish_all :update, ["user", :user_id]
+    publish_all :destroy, ["user", :user_id]
+
+    publish_all :create, ["household", :household_id],
+      filter: fn notification -> notification.data.scope == :household end
+
+    publish_all :update, ["household", :household_id],
+      filter: fn notification -> notification.data.scope == :household end
+
+    publish_all :destroy, ["household", :household_id],
+      filter: fn notification -> notification.data.scope == :household end
+  end
+
   attributes do
     uuid_v7_primary_key :id
 
@@ -89,9 +110,16 @@ defmodule FinanceSmith.Workspace.SavedView do
     end
 
     attribute :params, :map do
-      description "Template filter/configuration parameters as a plain JSON object (max nesting depth 8, max 16 KB encoded)."
+      description "Template filter/configuration parameters as a plain JSON object (max nesting depth 8, max 16 KB encoded). transaction_sheet validates strictly against ViewParams.TransactionSheet."
       allow_nil? false
       default %{}
+      public? true
+    end
+
+    attribute :schema_version, :integer do
+      description "ViewRegistry schema version stamped when params were validated."
+      allow_nil? false
+      default 1
       public? true
     end
 
@@ -127,5 +155,34 @@ defmodule FinanceSmith.Workspace.SavedView do
 
   identities do
     identity :unique_user_saved_view_name, [:user_id, :name]
+  end
+
+  @doc """
+  Upcasts persisted `:params` from `:schema_version` to the current template
+  version and returns the typed embedded struct for registered templates (or
+  the upcasted map for untyped templates).
+  """
+  @spec hydrate_params(t()) :: {:ok, struct() | map()} | {:error, term()}
+  def hydrate_params(%{
+        __struct__: __MODULE__,
+        template_id: template_id,
+        schema_version: schema_version,
+        params: params
+      }) do
+    ViewRegistry.hydrate(template_id, schema_version, params)
+  end
+
+  @doc """
+  Same as `hydrate_params/1`, raising an `Ash.Error` if hydration fails.
+  """
+  @spec hydrate_params!(t()) :: struct() | map()
+  def hydrate_params!(%{__struct__: __MODULE__} = view) do
+    case hydrate_params(view) do
+      {:ok, hydrated} ->
+        hydrated
+
+      {:error, error} ->
+        raise Ash.Error.to_error_class(error)
+    end
   end
 end

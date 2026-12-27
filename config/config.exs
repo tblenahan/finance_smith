@@ -67,7 +67,9 @@ config :ash,
     FinanceSmith.Banking.Types.AccountStatus,
     FinanceSmith.Banking.Types.PeriodType,
     FinanceSmith.Workspace.Types.SavedViewTemplateId,
-    FinanceSmith.Workspace.Types.SavedViewScope
+    FinanceSmith.Workspace.Types.SavedViewScope,
+    FinanceSmith.Workspace.Types.TransactionSheetSortBy,
+    FinanceSmith.Workspace.Types.SortDirection
   ]
 
 config :spark,

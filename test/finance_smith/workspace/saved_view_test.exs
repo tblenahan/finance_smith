@@ -526,7 +526,7 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
         Workspace.upsert_saved_view!(
           %{
             name: "Weekly Review",
-            template_id: :transaction_sheet,
+            template_id: :spend_trend,
             params: %{"window" => "7d"},
             pinned: true,
             scope: :personal
@@ -564,7 +564,7 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
 
       # Reload owner's view to ensure it was not clobbered
       reloaded_owner = Workspace.get_saved_view_by_id!(owner_view.id, actor: owner)
-      assert reloaded_owner.template_id == :transaction_sheet
+      assert reloaded_owner.template_id == :spend_trend
       assert reloaded_owner.params == %{"window" => "7d"}
       assert reloaded_owner.pinned == true
       assert reloaded_owner.scope == :personal
@@ -593,7 +593,7 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
         Workspace.create_saved_view!(
           %{
             name: "Rich Params View",
-            template_id: :transaction_sheet,
+            template_id: :spend_trend,
             params: valid_params
           },
           actor: user
@@ -688,12 +688,13 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
   end
 
   describe "AshAi domain tool exposure, JSON Schema descriptions, and bounded pagination" do
-    test "exposes exact tool set [:upsert_saved_view, :list_saved_views] with JSON Schema descriptions" do
+    test "exposes exact tool sets with JSON Schema descriptions" do
       user = register_user!()
       tools = AshAi.Info.tools(FinanceSmith.Workspace)
       by_name = Map.new(tools, &{&1.name, &1})
 
-      assert MapSet.new(Map.keys(by_name)) == MapSet.new([:upsert_saved_view, :list_saved_views])
+      assert MapSet.new(Map.keys(by_name)) ==
+               MapSet.new([:upsert_saved_view, :list_saved_views, :get_workspace_context])
 
       assert by_name.upsert_saved_view.resource == SavedView
       assert by_name.upsert_saved_view.action == :upsert_saved_view
@@ -703,18 +704,26 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
       assert by_name.list_saved_views.action == :list
       assert by_name.list_saved_views.description =~ "50"
 
-      # Unauthenticated callers do not get the write tool exposed
+      # Unauthenticated callers do not get write or actor-scoped tools exposed
       unauthed_names =
         AshAi.exposed_tools(otp_app: :finance_smith)
         |> MapSet.new(& &1.name)
 
       refute MapSet.member?(unauthed_names, :upsert_saved_view)
+      refute MapSet.member?(unauthed_names, :get_workspace_context)
+      refute MapSet.member?(unauthed_names, :query_transactions)
 
       exposed =
         AshAi.exposed_tools(otp_app: :finance_smith, actor: user)
         |> Map.new(&{&1.name, &1})
 
-      assert MapSet.new(Map.keys(exposed)) == MapSet.new([:upsert_saved_view, :list_saved_views])
+      assert MapSet.new(Map.keys(exposed)) ==
+               MapSet.new([
+                 :upsert_saved_view,
+                 :list_saved_views,
+                 :get_workspace_context,
+                 :query_transactions
+               ])
 
       upsert_schema = Schema.for_tool(exposed.upsert_saved_view, strict?: false)
       input_props = get_in(upsert_schema, ["properties", "input", "properties"])
@@ -769,6 +778,240 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
       assert decoded["limit"] == 50
       assert decoded["has_more"] == true
       assert length(decoded["results"]) == 50
+    end
+  end
+
+  describe "schema_version stamping, typed :transaction_sheet validation, and hydration" do
+    test "stamps schema_version: 1 across create, upsert, and update and rejects version spoofing" do
+      user = register_user!()
+
+      created =
+        Workspace.create_saved_view!(
+          %{name: "Stamped View", template_id: :transaction_sheet},
+          actor: user
+        )
+
+      assert created.schema_version == 1
+
+      upserted =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Stamped View",
+            template_id: :transaction_sheet,
+            params: %{"merchant_query" => "Coffee"}
+          },
+          actor: user
+        )
+
+      assert upserted.schema_version == 1
+      assert upserted.params["merchant_query"] == "Coffee"
+      assert upserted.params["sort_by"] == "posted_at"
+      assert upserted.params["sort_dir"] == "desc"
+
+      updated =
+        Workspace.update_saved_view!(
+          upserted,
+          %{params: %{"sort_by" => "amount", "sort_dir" => "asc"}},
+          actor: user
+        )
+
+      assert updated.schema_version == 1
+      assert updated.params["sort_by"] == "amount"
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Workspace.create_saved_view(
+                 %{name: "Spoof Version", template_id: :transaction_sheet, schema_version: 99},
+                 actor: user
+               )
+    end
+
+    test "rejects invalid or unknown :transaction_sheet params across create, upsert, and update" do
+      user = register_user!()
+
+      existing =
+        Workspace.create_saved_view!(
+          %{name: "Strict Target", template_id: :transaction_sheet},
+          actor: user
+        )
+
+      invalid_params = [
+        %{"window" => "7d"},
+        %{"start_date" => "2026-06-10", "end_date" => "2026-06-01"},
+        %{"min_amount" => "50.00", "max_amount" => "10.00"},
+        %{"min_amount" => "1.234"},
+        %{"sort_by" => "nonexistent"}
+      ]
+
+      for bad <- invalid_params do
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.create_saved_view(
+                   %{
+                     name: "Bad-#{System.unique_integer([:positive])}",
+                     template_id: :transaction_sheet,
+                     params: bad
+                   },
+                   actor: user
+                 )
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.upsert_saved_view(
+                   %{
+                     name: "BadUpsert-#{System.unique_integer([:positive])}",
+                     template_id: :transaction_sheet,
+                     params: bad
+                   },
+                   actor: user
+                 )
+
+        assert {:error, %Ash.Error.Invalid{}} =
+                 Workspace.update_saved_view(existing, %{params: bad}, actor: user)
+      end
+    end
+
+    test "preserves :transaction_sheet params on partial upsert and blocks incompatible template switches" do
+      user = register_user!()
+
+      initial =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Coffee Sheet",
+            template_id: :transaction_sheet,
+            params: %{"merchant_query" => "Blue Bottle", "include_pending" => false},
+            pinned: true,
+            scope: :household
+          },
+          actor: user
+        )
+
+      partial =
+        Workspace.upsert_saved_view!(
+          %{name: "Coffee Sheet", template_id: :transaction_sheet, pinned: false},
+          actor: user
+        )
+
+      assert partial.id == initial.id
+      assert partial.pinned == false
+      assert partial.scope == :household
+      assert partial.params["merchant_query"] == "Blue Bottle"
+      assert partial.params["include_pending"] == false
+
+      # Switching an untyped view with incompatible params to :transaction_sheet without params fails
+      untyped =
+        Workspace.create_saved_view!(
+          %{
+            name: "Budget Switch",
+            template_id: :budget_pacing,
+            params: %{"months" => 6}
+          },
+          actor: user
+        )
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Workspace.upsert_saved_view(
+                 %{name: "Budget Switch", template_id: :transaction_sheet},
+                 actor: user
+               )
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Workspace.update_saved_view(untyped, %{template_id: :transaction_sheet},
+                 actor: user
+               )
+    end
+
+    test "hydrate_params/1 returns typed %TransactionSheet{} and lazily upcasts schema_version 0" do
+      import Ecto.Query, only: [from: 2]
+
+      user = register_user!()
+
+      view =
+        Workspace.create_saved_view!(
+          %{name: "Hydrate Me", template_id: :transaction_sheet},
+          actor: user
+        )
+
+      from(sv in SavedView, where: sv.id == ^view.id)
+      |> FinanceSmith.Repo.update_all(
+        [
+          set: [
+            schema_version: 0,
+            params: %{"date_from" => "2026-03-01", "search" => "Trader", "sort_by" => "date"}
+          ]
+        ],
+        prefix: "core"
+      )
+
+      legacy = Workspace.get_saved_view_by_id!(view.id, actor: user)
+      assert legacy.schema_version == 0
+
+      assert {:ok, %FinanceSmith.Workspace.ViewParams.TransactionSheet{} = sheet} =
+               SavedView.hydrate_params(legacy)
+
+      assert sheet.start_date == ~D[2026-03-01]
+      assert sheet.merchant_query == "Trader"
+      assert sheet.sort_by == :posted_at
+      assert sheet.sort_dir == :desc
+      assert sheet.include_pending == true
+    end
+  end
+
+  describe "PubSub broadcasts scoped by user and household" do
+    test "personal views only broadcast to owner topic; household views broadcast to owner and household topics" do
+      owner = register_user!()
+      peer = share_household!(owner, register_user!())
+
+      owner_topic = "saved_view:user:#{owner.id}"
+      peer_topic = "saved_view:user:#{peer.id}"
+      household_topic = "saved_view:household:#{owner.household_id}"
+
+      FinanceSmithWeb.Endpoint.subscribe(owner_topic)
+      FinanceSmithWeb.Endpoint.subscribe(peer_topic)
+      FinanceSmithWeb.Endpoint.subscribe(household_topic)
+
+      personal_view =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Private Sheet",
+            template_id: :transaction_sheet,
+            params: %{"merchant_query" => "Secret"},
+            scope: :personal
+          },
+          actor: owner
+        )
+
+      personal_id = personal_view.id
+
+      assert_receive %{
+        topic: ^owner_topic,
+        payload: %Ash.Notifier.Notification{data: %SavedView{id: ^personal_id}}
+      }
+
+      refute_receive %{topic: ^household_topic}, 50
+      refute_receive %{topic: ^peer_topic}, 50
+
+      household_view =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Shared Sheet",
+            template_id: :transaction_sheet,
+            params: %{"merchant_query" => "Groceries"},
+            scope: :household
+          },
+          actor: owner
+        )
+
+      household_id = household_view.id
+
+      assert_receive %{
+        topic: ^owner_topic,
+        payload: %Ash.Notifier.Notification{data: %SavedView{id: ^household_id}}
+      }
+
+      assert_receive %{
+        topic: ^household_topic,
+        payload: %Ash.Notifier.Notification{data: %SavedView{id: ^household_id}}
+      }
+
+      refute_receive %{topic: ^peer_topic}, 50
     end
   end
 end

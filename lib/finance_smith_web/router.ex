@@ -44,6 +44,8 @@ defmodule FinanceSmithWeb.Router do
     live_session :authenticated,
       on_mount: [{FinanceSmithWeb.Plugs.LiveAuth, :default}] do
       live("/dashboard", DashboardLive, :index)
+      live("/transactions", TransactionSheetLive, :index)
+      live("/views/:id", SavedViewRedirectLive, :show)
       live("/accounts", AccountsLive.Index, :index)
       live("/connections/:plaid_item_id", ConnectionLive, :index)
       live("/accounts/:account_id", AccountLive, :index)

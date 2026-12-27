@@ -17,6 +17,9 @@ defmodule FinanceSmith.Banking.Transaction do
 
   import Ash.Expr
 
+  alias FinanceSmith.Banking.TransactionSheetQuery
+  alias FinanceSmith.Workspace.Types.{SavedViewScope, SortDirection, TransactionSheetSortBy}
+
   postgres do
     table "transactions"
     repo FinanceSmith.Repo
@@ -132,9 +135,177 @@ defmodule FinanceSmith.Banking.Transaction do
 
       filter expr(is_nil(account.duplicate_of_id))
     end
+
+    read :sheet do
+      description "Offset-paginated transaction sheet read supporting full TransactionSheet filters and sorting."
+
+      argument :start_date, :date, allow_nil?: true
+      argument :end_date, :date, allow_nil?: true
+      argument :account_ids, {:array, :uuid}, allow_nil?: false, default: []
+      argument :category_ids, {:array, :uuid}, allow_nil?: false, default: []
+      argument :merchant_query, :string, allow_nil?: true
+      argument :include_pending, :boolean, allow_nil?: false, default: true
+      argument :min_amount, :decimal, allow_nil?: true
+      argument :max_amount, :decimal, allow_nil?: true
+      argument :sort_by, TransactionSheetSortBy, allow_nil?: false, default: :posted_at
+      argument :sort_dir, SortDirection, allow_nil?: false, default: :desc
+      argument :scope, SavedViewScope, allow_nil?: false, default: :household
+
+      pagination offset?: true,
+                 countable: :by_default,
+                 default_limit: 50,
+                 max_page_size: 250,
+                 required?: true
+
+      prepare FinanceSmith.Banking.Transaction.Preparations.PrepareSheetQuery
+    end
+
+    action :query_transactions, :map do
+      description "Query transactions visible to the current user with bounded pagination (default limit 25, max 100) plus whole-dataset Postgres totals (total_count, total_amount_sum). Amounts use Plaid-signed USD dollars (+25.50 = $25.50 outflow/spend, -100.00 = $100.00 inflow/refund)."
+
+      argument :start_date, :date do
+        allow_nil? true
+        description "Inclusive lower bound (YYYY-MM-DD) on transaction posted date."
+      end
+
+      argument :end_date, :date do
+        allow_nil? true
+        description "Inclusive upper bound (YYYY-MM-DD) on transaction posted date."
+      end
+
+      argument :account_ids, {:array, :uuid} do
+        allow_nil? false
+        default []
+
+        description "Filter to specific Account UUIDs; empty list includes all accessible accounts."
+      end
+
+      argument :category_ids, {:array, :uuid} do
+        allow_nil? false
+        default []
+        description "Filter to specific MetaCategory UUIDs; empty list includes all categories."
+      end
+
+      argument :merchant_query, :string do
+        allow_nil? true
+        description "Case-insensitive substring search against merchant_name."
+      end
+
+      argument :include_pending, :boolean do
+        allow_nil? false
+        default true
+        description "When false, excludes pending (unposted) transactions."
+      end
+
+      argument :min_amount, :decimal do
+        allow_nil? true
+
+        description "Inclusive lower bound in Plaid-signed USD dollars (+25.50 = outflow, -100.00 = inflow; max 2 decimal places)."
+      end
+
+      argument :max_amount, :decimal do
+        allow_nil? true
+
+        description "Inclusive upper bound in Plaid-signed USD dollars (+25.50 = outflow, -100.00 = inflow; max 2 decimal places)."
+      end
+
+      argument :sort_by, TransactionSheetSortBy do
+        allow_nil? false
+        default :posted_at
+        description "Sort column: posted_at, amount, or merchant_name."
+      end
+
+      argument :sort_dir, SortDirection do
+        allow_nil? false
+        default :desc
+        description "Sort direction: asc or desc."
+      end
+
+      argument :scope, SavedViewScope do
+        allow_nil? false
+        default :household
+
+        description "Scope of transactions: household (default, all household-visible rows) or personal (actor-owned accounts only)."
+      end
+
+      argument :limit, :integer do
+        allow_nil? false
+        default 25
+        constraints min: 1
+        description "Maximum rows returned for this page (clamped to 100)."
+      end
+
+      argument :offset, :integer do
+        allow_nil? false
+        default 0
+        constraints min: 0
+        description "Zero-based row offset for paging through results."
+      end
+
+      run fn input, context ->
+        actor = context.actor
+        args = input.arguments
+        effective_limit = min(args.limit, 100)
+
+        with {:ok, cent_bounds} <- TransactionSheetQuery.validate_and_convert_bounds(args) do
+          filter_params = Map.merge(args, cent_bounds)
+
+          base_query =
+            __MODULE__
+            |> Ash.Query.new()
+            |> TransactionSheetQuery.apply_filters(filter_params, actor)
+
+          with {:ok, %{total_count: total_count, total_amount_cents: total_amount_cents}} <-
+                 Ash.aggregate(
+                   base_query,
+                   [{:total_count, :count}, {:total_amount_cents, :sum, field: :amount}],
+                   actor: actor
+                 ),
+               {:ok, records} <-
+                 base_query
+                 |> TransactionSheetQuery.apply_sort(args.sort_by, args.sort_dir)
+                 |> Ash.Query.load([:account, :meta_category])
+                 |> Ash.Query.limit(effective_limit)
+                 |> Ash.Query.offset(args.offset)
+                 |> Ash.read(actor: actor) do
+            count = total_count || 0
+
+            rows =
+              Enum.map(records, fn txn ->
+                %{
+                  "id" => txn.id,
+                  "posted_at" => Date.to_iso8601(txn.date),
+                  "merchant_name" => txn.merchant_name,
+                  "amount" => TransactionSheetQuery.cents_to_decimal_string(txn.amount),
+                  "is_pending" => txn.is_pending,
+                  "account_id" => txn.account_id,
+                  "account_name" => txn.account && txn.account.name,
+                  "category_id" => txn.meta_category_id,
+                  "category_name" => txn.meta_category && txn.meta_category.name
+                }
+              end)
+
+            {:ok,
+             %{
+               "rows" => rows,
+               "total_count" => count,
+               "total_amount_sum" =>
+                 TransactionSheetQuery.cents_to_decimal_string(total_amount_cents || 0),
+               "limit" => effective_limit,
+               "offset" => args.offset,
+               "has_next_page" => args.offset + length(rows) < count
+             }}
+          end
+        end
+      end
+    end
   end
 
   policies do
+    policy action(:query_transactions) do
+      authorize_if FinanceSmith.Checks.AuthenticatedHouseholdActor
+    end
+
     policy action_type(:read) do
       # User.household_id is allow_nil?: false — every actor always has a
       # household_id. The not-is_nil guard is kept for defensive clarity.
