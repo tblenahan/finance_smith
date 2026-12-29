@@ -3,6 +3,14 @@ defmodule FinanceSmith.Workspace.SavedView.Changes.NormalizeAndStampParams do
   Validates and normalizes `:params` through `ViewRegistry` and stamps
   `:schema_version` to the template's current version across `:create`,
   `:upsert_saved_view`, and `:update` while preserving partial-upsert semantics.
+
+  On `:upsert_saved_view`, inspects any existing `{user_id, name}` row inside
+  `before_action` to:
+  - record `saved_view_previous_scope` in changeset context so `:household -> :personal`
+    demotions broadcast revocation notifications on the household PubSub topic; and
+  - eagerly persist upgraded/normalized `:params` (adding `:params` to `upsert_fields`)
+    when a partial upsert hits an existing row with `schema_version < current_version`
+    or switches into a registered template.
   """
   use Ash.Resource.Change
 
@@ -47,14 +55,15 @@ defmodule FinanceSmith.Workspace.SavedView.Changes.NormalizeAndStampParams do
     version = ViewRegistry.current_version(template_id)
     changeset = Ash.Changeset.force_change_attribute(changeset, :schema_version, version)
 
-    if params_supplied? do
-      raw_params = Ash.Changeset.get_attribute(changeset, :params)
-      validate_and_stamp(changeset, template_id, raw_params)
-    else
-      changeset
-      |> seed_default_params(template_id)
-      |> maybe_validate_existing_on_upsert(template_id, context)
-    end
+    changeset =
+      if params_supplied? do
+        raw_params = Ash.Changeset.get_attribute(changeset, :params)
+        validate_and_stamp(changeset, template_id, raw_params)
+      else
+        seed_default_params(changeset, template_id)
+      end
+
+    inspect_existing_on_upsert(changeset, template_id, params_supplied?, context)
   end
 
   defp apply_for_action(changeset, _other_action, _template_id, _context), do: changeset
@@ -66,7 +75,7 @@ defmodule FinanceSmith.Workspace.SavedView.Changes.NormalizeAndStampParams do
   defp effective_update_params(changeset, template_id, false) do
     data = changeset.data
 
-    if ViewRegistry.registered?(template_id) do
+    if ViewRegistry.registered?(template_id) and data.template_id == template_id do
       ViewRegistry.upcast(template_id, data.schema_version || 1, data.params || %{})
     else
       data.params || %{}
@@ -98,43 +107,26 @@ defmodule FinanceSmith.Workspace.SavedView.Changes.NormalizeAndStampParams do
     end
   end
 
-  defp maybe_validate_existing_on_upsert(changeset, template_id, context) do
-    if ViewRegistry.registered?(template_id) do
-      actor = context.actor
+  defp inspect_existing_on_upsert(changeset, template_id, params_supplied?, context) do
+    actor = context.actor
 
-      Ash.Changeset.before_action(changeset, fn cs ->
-        validate_existing_params(cs, template_id, actor)
-      end)
-    else
-      changeset
-    end
+    Ash.Changeset.before_action(changeset, fn cs ->
+      inspect_existing_row(cs, template_id, params_supplied?, actor)
+    end)
   end
 
-  defp validate_existing_params(changeset, template_id, %{id: user_id} = actor)
+  defp inspect_existing_row(changeset, template_id, params_supplied?, %{id: user_id} = actor)
        when is_binary(user_id) do
     name = Ash.Changeset.get_attribute(changeset, :name)
 
     if is_binary(name) and name != "" do
-      query =
-        SavedView
-        |> Ash.Query.filter(user_id == ^user_id and name == ^name)
+      query = Ash.Query.filter(SavedView, user_id == ^user_id and name == ^name)
 
       case Ash.read_one(query, actor: actor) do
         {:ok, %SavedView{} = existing} ->
-          upcasted =
-            ViewRegistry.upcast(
-              template_id,
-              existing.schema_version || 1,
-              existing.params || %{}
-            )
-
-          case ViewRegistry.validate_and_normalize(template_id, upcasted) do
-            {:ok, _normalized} ->
-              changeset
-
-            {:error, err} ->
-              Ash.Changeset.add_error(changeset, err)
-          end
+          changeset
+          |> Ash.Changeset.set_context(%{saved_view_previous_scope: existing.scope})
+          |> maybe_upgrade_existing_params(existing, template_id, params_supplied?)
 
         _other ->
           changeset
@@ -144,5 +136,52 @@ defmodule FinanceSmith.Workspace.SavedView.Changes.NormalizeAndStampParams do
     end
   end
 
-  defp validate_existing_params(changeset, _template_id, _actor), do: changeset
+  defp inspect_existing_row(changeset, _template_id, _params_supplied?, _actor), do: changeset
+
+  defp maybe_upgrade_existing_params(changeset, _existing, _template_id, true), do: changeset
+
+  defp maybe_upgrade_existing_params(changeset, existing, template_id, false) do
+    if ViewRegistry.registered?(template_id) do
+      candidate_params =
+        if existing.template_id == template_id do
+          ViewRegistry.upcast(
+            template_id,
+            existing.schema_version || 1,
+            existing.params || %{}
+          )
+        else
+          existing.params || %{}
+        end
+
+      case ViewRegistry.validate_and_normalize(template_id, candidate_params) do
+        {:ok, normalized} ->
+          maybe_persist_upgraded_params(changeset, existing, template_id, normalized)
+
+        {:error, err} ->
+          Ash.Changeset.add_error(changeset, err)
+      end
+    else
+      changeset
+    end
+  end
+
+  defp maybe_persist_upgraded_params(changeset, existing, template_id, normalized) do
+    needs_upgrade? =
+      existing.template_id != template_id or
+        (existing.schema_version || 1) < ViewRegistry.current_version(template_id)
+
+    if needs_upgrade? do
+      upsert_fields =
+        changeset.context
+        |> get_in([:private, :upsert_fields])
+        |> List.wrap()
+        |> then(&Enum.uniq([:params | &1]))
+
+      changeset
+      |> Ash.Changeset.force_change_attribute(:params, normalized)
+      |> Ash.Changeset.set_context(%{private: %{upsert_fields: upsert_fields}})
+    else
+      changeset
+    end
+  end
 end

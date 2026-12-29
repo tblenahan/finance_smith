@@ -61,13 +61,16 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
       |> assign(:filters, %TransactionSheet{})
       |> assign(:raw_url_params, %{})
       |> assign(:page_num, 1)
-      |> assign(:page, nil)
+      |> assign(:empty_sheet?, true)
+      |> assign(:tx_refresh_timer, nil)
       |> assign(:total_count, 0)
       |> assign(:total_pages, 1)
       |> assign(:range_start, 0)
       |> assign(:range_end, 0)
       |> assign(:filter_error, nil)
       |> assign(:load_error, nil)
+      |> stream_configure(:transactions, dom_id: &"txn-#{&1.id}")
+      |> stream(:transactions, [], reset: true)
 
     {:ok, socket}
   end
@@ -93,7 +96,7 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
         :stale_saved_view,
         reconcile_stale_banner(socket.assigns.stale_saved_view, active_view)
       )
-      |> load_sheet_page(requested_page)
+      |> maybe_load_sheet_page(requested_page)
 
     {:noreply, socket}
   end
@@ -121,7 +124,8 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
         {:noreply, push_patch(socket, to: ~p"/transactions?#{patch_params}")}
 
       _other ->
-        {:noreply, put_flash(socket, :error, "The selected scope is invalid.")}
+        {:noreply,
+         put_flash(socket, :error, "We have a... discrepancy. The selected scope is invalid.")}
     end
   end
 
@@ -193,11 +197,18 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
   end
 
   def handle_info(%{topic: "transaction:created", payload: %Ash.Notifier.Notification{}}, socket) do
-    {:noreply, load_sheet_page(socket, socket.assigns.page_num)}
+    {:noreply, schedule_tx_refresh(socket)}
   end
 
   def handle_info(%{topic: "transaction:updated", payload: %Ash.Notifier.Notification{}}, socket) do
-    {:noreply, load_sheet_page(socket, socket.assigns.page_num)}
+    {:noreply, schedule_tx_refresh(socket)}
+  end
+
+  def handle_info(:flush_tx_refresh, socket) do
+    {:noreply,
+     socket
+     |> assign(:tx_refresh_timer, nil)
+     |> maybe_load_sheet_page(socket.assigns.page_num)}
   end
 
   def handle_info(_msg, socket), do: {:noreply, socket}
@@ -579,19 +590,14 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
                 </th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-gray-800/60">
-              <tr :if={is_nil(@page) or @page.results == []}>
-                <td colspan="5" class="px-4 py-14 text-center">
-                  <p class="font-mono text-sm text-gray-500">
-                    No matching transactions found.
-                  </p>
-                  <p class="mt-1 font-mono text-xs text-gray-600">
-                    Adjust your filters or switch between Household and Personal scope.
-                  </p>
-                </td>
-              </tr>
+            <tbody
+              id="transaction-sheet-rows"
+              phx-update="stream"
+              class="divide-y divide-gray-800/60"
+            >
               <tr
-                :for={txn <- (@page && @page.results) || []}
+                :for={{dom_id, txn} <- @streams.transactions}
+                id={dom_id}
                 class="transition-colors hover:bg-gray-900/40"
               >
                 <td class="px-3 py-2 font-mono text-xs text-gray-400">
@@ -621,6 +627,15 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
               </tr>
             </tbody>
           </table>
+
+          <div :if={@empty_sheet?} id="transaction-sheet-empty" class="px-4 py-14 text-center">
+            <p class="font-mono text-sm text-gray-500">
+              There is no data here. Only an anomaly.
+            </p>
+            <p class="mt-1 font-mono text-xs text-gray-600">
+              Adjust the filters or switch scope to populate the ledger.
+            </p>
+          </div>
         </div>
 
         <%!-- Offset Pagination Footer --%>
@@ -692,13 +707,23 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
 
         {:ok, %SavedView{template_id: other}} ->
           {nil, %TransactionSheet{},
-           put_flash(socket, :error, "Saved view uses #{other}, not transaction_sheet.")}
+           put_flash(
+             socket,
+             :error,
+             "We have a... discrepancy. That view belongs to #{other}, not transaction_sheet."
+           )}
 
         {:error, _reason} ->
-          {nil, %TransactionSheet{}, put_flash(socket, :error, "Saved view not found.")}
+          {nil, %TransactionSheet{},
+           put_flash(
+             socket,
+             :error,
+             "We have a... discrepancy. The requested view does not exist."
+           )}
       end
     else
-      {nil, %TransactionSheet{}, put_flash(socket, :error, "Invalid saved view ID.")}
+      {nil, %TransactionSheet{},
+       put_flash(socket, :error, "We have a... discrepancy. The view identifier is malformed.")}
     end
   end
 
@@ -709,7 +734,11 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
 
       {:error, _reason} ->
         {view, %TransactionSheet{},
-         put_flash(socket, :error, "Saved view parameters could not be hydrated; using defaults.")}
+         put_flash(
+           socket,
+           :error,
+           "We have a... discrepancy. View parameters could not be reconstructed; defaults engaged."
+         )}
     end
   end
 
@@ -734,26 +763,55 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
        )
        when active_id == notif_id do
     if action_type == :destroy do
-      socket
-      |> assign(:active_view, nil)
-      |> assign(:stale_saved_view, nil)
-      |> put_flash(:info, "The active saved view was deleted.")
+      revoke_active_view(socket)
     else
       case Workspace.get_saved_view_by_id(active_id, actor: user) do
         {:ok, %SavedView{template_id: :transaction_sheet} = fresh_view} ->
           assign(socket, :stale_saved_view, fresh_view)
 
         _other ->
-          socket
-          |> assign(:active_view, nil)
-          |> assign(:stale_saved_view, nil)
+          revoke_active_view(socket)
       end
     end
   end
 
   defp handle_active_view_notification(socket, _notif_id, _action_type, _user), do: socket
 
+  defp revoke_active_view(socket) do
+    socket
+    |> assign(:active_view, nil)
+    |> assign(:stale_saved_view, nil)
+    |> put_flash(
+      :info,
+      "The active view is no longer accessible. Returning to default parameters."
+    )
+  end
+
+  defp schedule_tx_refresh(%{assigns: %{tx_refresh_timer: nil}} = socket) do
+    timer = Process.send_after(self(), :flush_tx_refresh, 150)
+    assign(socket, :tx_refresh_timer, timer)
+  end
+
+  defp schedule_tx_refresh(socket), do: socket
+
   # --- Data Loading ----------------------------------------------------------
+
+  defp maybe_load_sheet_page(%{assigns: %{filter_error: err}} = socket, _requested_page)
+       when not is_nil(err) do
+    socket
+    |> stream(:transactions, [], reset: true)
+    |> assign(:empty_sheet?, true)
+    |> assign(:total_count, 0)
+    |> assign(:total_pages, 1)
+    |> assign(:page_num, 1)
+    |> assign(:range_start, 0)
+    |> assign(:range_end, 0)
+    |> assign(:load_error, nil)
+  end
+
+  defp maybe_load_sheet_page(socket, requested_page) do
+    load_sheet_page(socket, requested_page)
+  end
 
   defp load_sheet_page(socket, requested_page) do
     user = socket.assigns.current_user
@@ -788,7 +846,8 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
         )
 
         socket
-        |> assign(:page, nil)
+        |> stream(:transactions, [], reset: true)
+        |> assign(:empty_sheet?, true)
         |> assign(:total_count, 0)
         |> assign(:total_pages, 1)
         |> assign(:page_num, 1)
@@ -822,7 +881,8 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
     range_end = if row_count == 0, do: 0, else: range_start + row_count - 1
 
     socket
-    |> assign(:page, final_page)
+    |> stream(:transactions, final_page.results, reset: true)
+    |> assign(:empty_sheet?, row_count == 0)
     |> assign(:total_count, total_count)
     |> assign(:total_pages, total_pages)
     |> assign(:page_num, final_page_num)
@@ -900,6 +960,15 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
   defp resolve_scope(_raw_scope, _active_view, current_scope, _user), do: current_scope
 
   defp overlay_url_filters(base, params) do
+    {merchant_query, str_err} =
+      parse_string_override(params, "merchant_query", base.merchant_query)
+
+    {account_ids, acc_err} =
+      parse_uuid_list_override(params, "account_ids", "Accounts", base.account_ids)
+
+    {category_ids, cat_err} =
+      parse_uuid_list_override(params, "category_ids", "Categories", base.category_ids)
+
     {min_amount, min_err} = parse_decimal_override(params, "min_amount", base.min_amount)
     {max_amount, max_err} = parse_decimal_override(params, "max_amount", base.max_amount)
 
@@ -907,9 +976,9 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
       base
       | start_date: parse_date_override(params, "start_date", base.start_date),
         end_date: parse_date_override(params, "end_date", base.end_date),
-        account_ids: parse_uuid_list_override(params, "account_ids", base.account_ids),
-        category_ids: parse_uuid_list_override(params, "category_ids", base.category_ids),
-        merchant_query: parse_string_override(params, "merchant_query", base.merchant_query),
+        account_ids: account_ids,
+        category_ids: category_ids,
+        merchant_query: merchant_query,
         include_pending: parse_bool_override(params, "include_pending", base.include_pending),
         min_amount: min_amount,
         max_amount: max_amount,
@@ -917,7 +986,9 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
         sort_dir: Map.get(@valid_sort_dir, params["sort_dir"], base.sort_dir)
     }
 
-    error = min_err || max_err || validate_cross_bounds(filters)
+    error =
+      str_err || acc_err || cat_err || min_err || max_err || validate_cross_bounds(filters)
+
     {filters, error}
   end
 
@@ -957,20 +1028,29 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
 
   defp parse_string_override(params, key, default) do
     if Map.has_key?(params, key) do
-      case params[key] do
-        val when is_binary(val) ->
-          case String.trim(val) do
-            "" -> nil
-            trimmed -> trimmed
-          end
-
-        _ ->
-          nil
-      end
+      parse_bounded_string(params[key])
     else
-      default
+      {default, nil}
     end
   end
+
+  defp parse_bounded_string(val) when is_binary(val) do
+    trimmed = String.trim(val)
+    max_len = TransactionSheet.max_merchant_query_length()
+
+    cond do
+      trimmed == "" ->
+        {nil, nil}
+
+      String.length(trimmed) > max_len ->
+        {nil, "We have a... discrepancy. Merchant query cannot exceed #{max_len} characters."}
+
+      true ->
+        {trimmed, nil}
+    end
+  end
+
+  defp parse_bounded_string(_), do: {nil, nil}
 
   defp parse_bool_override(params, key, default) do
     case params[key] do
@@ -1014,22 +1094,33 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
     end
   end
 
-  defp parse_uuid_list_override(params, key, default) do
+  defp parse_uuid_list_override(params, key, label, default) do
     if Map.has_key?(params, key) do
-      raw = params[key]
-
-      list =
-        cond do
-          is_list(raw) -> raw
-          is_binary(raw) -> String.split(raw, ",", trim: true)
-          true -> []
-        end
-
-      list
-      |> Enum.filter(&valid_uuid?/1)
-      |> Enum.uniq()
+      parse_uuid_list(params[key], label)
     else
-      default
+      {default, nil}
+    end
+  end
+
+  defp parse_uuid_list(raw, label) do
+    max_len = TransactionSheet.max_filter_ids_length()
+
+    list =
+      cond do
+        is_list(raw) -> Enum.take(raw, max_len + 2)
+        is_binary(raw) -> String.split(raw, ",", parts: max_len + 2, trim: true)
+        true -> []
+      end
+
+    if length(list) > max_len do
+      {[], "We have a... discrepancy. #{label} filter cannot exceed #{max_len} items."}
+    else
+      uuids =
+        list
+        |> Enum.filter(&valid_uuid?/1)
+        |> Enum.uniq()
+
+      {uuids, nil}
     end
   end
 
@@ -1173,7 +1264,8 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
     Enum.map_join(errors, "; ", &Exception.message/1)
   end
 
-  defp format_sheet_error(_reason), do: "Could not load transactions."
+  defp format_sheet_error(_reason),
+    do: "We have a... discrepancy. The ledger could not be queried."
 
   defp valid_uuid?(value) when is_binary(value), do: Regex.match?(@uuid_regex, value)
   defp valid_uuid?(_), do: false

@@ -37,34 +37,38 @@ defmodule FinanceSmithWeb.TransactionSheetLiveTest do
       {:ok, _view, html} = conn |> log_in_user(user) |> live("/transactions")
 
       assert html =~ "Transactions"
-      assert html =~ "No matching transactions found."
+      assert html =~ "There is no data here. Only an anomaly."
       assert html =~ "0 total"
     end
 
-    test "renders signed monetary amounts and pending badge", %{conn: conn} do
+    test "renders signed monetary amounts, pending badge, and streamed row DOM IDs", %{conn: conn} do
       user = register_user!()
       item = BankingFixtures.create_plaid_item!(user)
       account = BankingFixtures.create_account!(item, %{name: "Checking"})
       category = BankingFixtures.seed_meta_category!(user.household_id, "Dining")
 
-      BankingFixtures.create_transaction!(account, %{
-        amount: 2550,
-        date: ~D[2026-06-10],
-        merchant_name: "Blue Bottle",
-        is_pending: true,
-        meta_category_id: category.id
-      })
+      tx1 =
+        BankingFixtures.create_transaction!(account, %{
+          amount: 2550,
+          date: ~D[2026-06-10],
+          merchant_name: "Blue Bottle",
+          is_pending: true,
+          meta_category_id: category.id
+        })
 
-      BankingFixtures.create_transaction!(account, %{
-        amount: -10_000,
-        date: ~D[2026-06-11],
-        merchant_name: "Direct Deposit",
-        is_pending: false,
-        meta_category_id: category.id
-      })
+      tx2 =
+        BankingFixtures.create_transaction!(account, %{
+          amount: -10_000,
+          date: ~D[2026-06-11],
+          merchant_name: "Direct Deposit",
+          is_pending: false,
+          meta_category_id: category.id
+        })
 
-      {:ok, _view, html} = conn |> log_in_user(user) |> live("/transactions")
+      {:ok, lv, html} = conn |> log_in_user(user) |> live("/transactions")
 
+      assert has_element?(lv, "#txn-#{tx1.id}")
+      assert has_element?(lv, "#txn-#{tx2.id}")
       assert html =~ "Blue Bottle"
       assert html =~ "pending"
       assert html =~ "-$25.50"
@@ -324,6 +328,122 @@ defmodule FinanceSmithWeb.TransactionSheetLiveTest do
       assert applied_html =~ "Delta Airlines"
       refute applied_html =~ "Cafe Mocha"
       refute has_element?(lv, "#saved-view-updated-banner")
+    end
+
+    test "peer LiveView drops active view and removes it from picker when owner demotes :household to :personal",
+         %{conn: conn} do
+      owner = register_user!()
+      peer = share_household!(owner, register_user!())
+
+      view_via_update =
+        Workspace.create_saved_view!(
+          %{
+            name: "Household Sheet A",
+            template_id: :transaction_sheet,
+            scope: :household
+          },
+          actor: owner
+        )
+
+      {:ok, lv_a, html_a} =
+        conn |> log_in_user(peer) |> live("/transactions?view_id=#{view_via_update.id}")
+
+      assert html_a =~ "Household Sheet A"
+
+      Workspace.update_saved_view!(view_via_update, %{scope: :personal}, actor: owner)
+
+      updated_html_a = render(lv_a)
+      assert updated_html_a =~ "The active view is no longer accessible."
+      refute has_element?(lv_a, "#saved-view-select option", "Household Sheet A")
+
+      view_via_upsert =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Household Sheet B",
+            template_id: :transaction_sheet,
+            scope: :household
+          },
+          actor: owner
+        )
+
+      {:ok, lv_b, html_b} =
+        conn |> log_in_user(peer) |> live("/transactions?view_id=#{view_via_upsert.id}")
+
+      assert html_b =~ "Household Sheet B"
+
+      Workspace.upsert_saved_view!(
+        %{
+          name: "Household Sheet B",
+          template_id: :transaction_sheet,
+          scope: :personal
+        },
+        actor: owner
+      )
+
+      updated_html_b = render(lv_b)
+      assert updated_html_b =~ "The active view is no longer accessible."
+      refute has_element?(lv_b, "#saved-view-select option", "Household Sheet B")
+    end
+  end
+
+  describe "filter_error short-circuit, URL length bounds, and transaction refresh debounce" do
+    test "skips DB query and renders empty table shell beneath filter_error on invalid or oversized URL params",
+         %{conn: conn} do
+      user = register_user!()
+      item = BankingFixtures.create_plaid_item!(user)
+      account = BankingFixtures.create_account!(item, %{name: "Checking"})
+
+      tx =
+        BankingFixtures.create_transaction!(account, %{
+          amount: 1500,
+          date: ~D[2026-05-05],
+          merchant_name: "Should Not Leak"
+        })
+
+      too_long_query = String.duplicate("a", 201)
+      too_many_ids = Enum.map_join(1..101, ",", fn _ -> Ash.UUID.generate() end)
+
+      cases = [
+        {"/transactions?min_amount=abc", "Invalid USD amount: abc"},
+        {"/transactions?start_date=2026-05-10&end_date=2026-05-01",
+         "End date must be on or after start date."},
+        {"/transactions?merchant_query=#{too_long_query}",
+         "Merchant query cannot exceed 200 characters."},
+        {"/transactions?account_ids=#{too_many_ids}", "Accounts filter cannot exceed 100 items."}
+      ]
+
+      for {path, expected_error} <- cases do
+        {:ok, lv, html} = conn |> log_in_user(user) |> live(path)
+
+        assert html =~ expected_error
+        assert html =~ "0 total"
+        assert has_element?(lv, "#transaction-sheet-empty")
+        assert has_element?(lv, "table thead")
+        refute has_element?(lv, "#txn-#{tx.id}")
+        refute html =~ "Should Not Leak"
+        refute html =~ "Could not load transactions."
+      end
+    end
+
+    test "debounces burst transaction:created PubSub events via 150ms timer", %{conn: conn} do
+      user = register_user!()
+      item = BankingFixtures.create_plaid_item!(user)
+      account = BankingFixtures.create_account!(item, %{name: "Checking"})
+
+      {:ok, lv, _html} = conn |> log_in_user(user) |> live("/transactions")
+      assert has_element?(lv, "#transaction-sheet-empty")
+
+      tx1 = BankingFixtures.create_transaction!(account, %{merchant_name: "Burst One"})
+      tx2 = BankingFixtures.create_transaction!(account, %{merchant_name: "Burst Two"})
+
+      # Immediately after broadcast, the debounced timer has not flushed yet
+      refute has_element?(lv, "#txn-#{tx1.id}")
+      refute has_element?(lv, "#txn-#{tx2.id}")
+
+      Process.sleep(220)
+
+      assert has_element?(lv, "#txn-#{tx1.id}")
+      assert has_element?(lv, "#txn-#{tx2.id}")
     end
   end
 end

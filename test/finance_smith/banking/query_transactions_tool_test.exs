@@ -222,5 +222,21 @@ defmodule FinanceSmith.Banking.QueryTransactionsToolTest do
 
     assert {:error, %Ash.Error.Invalid{}} =
              Banking.query_transactions(%{min_amount: Decimal.new("10.123")}, actor: user)
+
+    # Length bounds enforced on both :query_transactions and :sheet
+    too_long_query = String.duplicate("x", 201)
+    too_many_uuids = for _ <- 1..101, do: Ash.UUID.generate()
+
+    for bad_args <- [
+          %{merchant_query: too_long_query},
+          %{account_ids: too_many_uuids},
+          %{category_ids: too_many_uuids}
+        ] do
+      assert {:error, %Ash.Error.Invalid{}} =
+               Banking.query_transactions(bad_args, actor: user)
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Banking.list_transaction_sheet(bad_args, actor: user, page: [limit: 50, offset: 0])
+    end
   end
 end

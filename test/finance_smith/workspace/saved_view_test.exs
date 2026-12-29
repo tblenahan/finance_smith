@@ -952,6 +952,83 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
       assert sheet.sort_dir == :desc
       assert sheet.include_pending == true
     end
+
+    test "partial upsert on a v0 :transaction_sheet row upgrades params atomically with schema_version 1" do
+      import Ecto.Query, only: [from: 2]
+
+      user = register_user!()
+
+      view =
+        Workspace.create_saved_view!(
+          %{name: "Legacy Upsert", template_id: :transaction_sheet},
+          actor: user
+        )
+
+      from(sv in SavedView, where: sv.id == ^view.id)
+      |> FinanceSmith.Repo.update_all(
+        [
+          set: [
+            schema_version: 0,
+            params: %{
+              "date_from" => "2026-04-01",
+              "search" => "Blue Bottle",
+              "sort_by" => "date"
+            }
+          ]
+        ],
+        prefix: "core"
+      )
+
+      upgraded =
+        Workspace.upsert_saved_view!(
+          %{name: "Legacy Upsert", template_id: :transaction_sheet, pinned: true},
+          actor: user
+        )
+
+      assert upgraded.id == view.id
+      assert upgraded.pinned == true
+      assert upgraded.schema_version == 1
+      assert upgraded.params["start_date"] == "2026-04-01"
+      assert upgraded.params["merchant_query"] == "Blue Bottle"
+      assert upgraded.params["sort_by"] == "posted_at"
+      refute Map.has_key?(upgraded.params, "date_from")
+      refute Map.has_key?(upgraded.params, "search")
+
+      assert {:ok, %FinanceSmith.Workspace.ViewParams.TransactionSheet{} = sheet} =
+               SavedView.hydrate_params(upgraded)
+
+      assert sheet.start_date == ~D[2026-04-01]
+      assert sheet.merchant_query == "Blue Bottle"
+      assert sheet.sort_by == :posted_at
+    end
+
+    test "cross-template switch from a v0 untyped view does not run :transaction_sheet v0 upcaster" do
+      import Ecto.Query, only: [from: 2]
+
+      user = register_user!()
+
+      budget =
+        Workspace.create_saved_view!(
+          %{name: "Budget V0", template_id: :budget_pacing, params: %{"search" => "sneaky"}},
+          actor: user
+        )
+
+      from(sv in SavedView, where: sv.id == ^budget.id)
+      |> FinanceSmith.Repo.update_all([set: [schema_version: 0]], prefix: "core")
+
+      legacy_budget = Workspace.get_saved_view_by_id!(budget.id, actor: user)
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Workspace.update_saved_view(legacy_budget, %{template_id: :transaction_sheet},
+                 actor: user
+               )
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Workspace.upsert_saved_view(
+                 %{name: "Budget V0", template_id: :transaction_sheet},
+                 actor: user
+               )
+    end
   end
 
   describe "PubSub broadcasts scoped by user and household" do
@@ -1012,6 +1089,81 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
       }
 
       refute_receive %{topic: ^peer_topic}, 50
+    end
+
+    test "demoting :household to :personal broadcasts revocation on household topic for both update and upsert" do
+      owner = register_user!()
+      household_topic = "saved_view:household:#{owner.household_id}"
+
+      FinanceSmithWeb.Endpoint.subscribe(household_topic)
+
+      view_a =
+        Workspace.create_saved_view!(
+          %{
+            name: "Revoke Via Update",
+            template_id: :transaction_sheet,
+            scope: :household
+          },
+          actor: owner
+        )
+
+      id_a = view_a.id
+      assert_receive %{topic: ^household_topic, payload: %{data: %SavedView{id: ^id_a}}}
+
+      Workspace.update_saved_view!(view_a, %{scope: :personal}, actor: owner)
+
+      assert_receive %{
+        topic: ^household_topic,
+        payload: %{data: %SavedView{id: ^id_a, scope: :personal}}
+      }
+
+      # Subsequent personal -> personal update does not broadcast on household topic
+      Workspace.update_saved_view!(
+        Workspace.get_saved_view_by_id!(id_a, actor: owner),
+        %{pinned: true},
+        actor: owner
+      )
+
+      refute_receive %{topic: ^household_topic}, 50
+
+      view_b =
+        Workspace.upsert_saved_view!(
+          %{
+            name: "Revoke Via Upsert",
+            template_id: :transaction_sheet,
+            scope: :household
+          },
+          actor: owner
+        )
+
+      id_b = view_b.id
+      assert_receive %{topic: ^household_topic, payload: %{data: %SavedView{id: ^id_b}}}
+
+      Workspace.upsert_saved_view!(
+        %{
+          name: "Revoke Via Upsert",
+          template_id: :transaction_sheet,
+          scope: :personal
+        },
+        actor: owner
+      )
+
+      assert_receive %{
+        topic: ^household_topic,
+        payload: %{data: %SavedView{id: ^id_b, scope: :personal}}
+      }
+
+      # Subsequent personal -> personal upsert does not broadcast on household topic
+      Workspace.upsert_saved_view!(
+        %{
+          name: "Revoke Via Upsert",
+          template_id: :transaction_sheet,
+          pinned: true
+        },
+        actor: owner
+      )
+
+      refute_receive %{topic: ^household_topic}, 50
     end
   end
 end

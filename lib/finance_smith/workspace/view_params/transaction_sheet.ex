@@ -11,6 +11,9 @@ defmodule FinanceSmith.Workspace.ViewParams.TransactionSheet do
 
   alias FinanceSmith.Workspace.Types.{SortDirection, TransactionSheetSortBy}
 
+  @max_merchant_query_length 200
+  @max_filter_ids_length 100
+
   @accepted_fields [
     :start_date,
     :end_date,
@@ -59,24 +62,26 @@ defmodule FinanceSmith.Workspace.ViewParams.TransactionSheet do
     end
 
     attribute :account_ids, {:array, :uuid} do
-      description "Filter to specific Account UUIDs; empty list includes all accessible accounts."
+      description "Filter to specific Account UUIDs (max 100); empty list includes all accessible accounts."
       allow_nil? false
       default []
       public? true
+      constraints max_length: @max_filter_ids_length
     end
 
     attribute :category_ids, {:array, :uuid} do
-      description "Filter to specific MetaCategory UUIDs; empty list includes all categories."
+      description "Filter to specific MetaCategory UUIDs (max 100); empty list includes all categories."
       allow_nil? false
       default []
       public? true
+      constraints max_length: @max_filter_ids_length
     end
 
     attribute :merchant_query, :string do
-      description "Case-insensitive substring search against merchant_name."
+      description "Case-insensitive substring search against merchant_name (max 200 chars)."
       allow_nil? true
       public? true
-      constraints trim?: true, max_length: 200
+      constraints trim?: true, max_length: @max_merchant_query_length
     end
 
     attribute :include_pending, :boolean do
@@ -180,4 +185,16 @@ defmodule FinanceSmith.Workspace.ViewParams.TransactionSheet do
   def validate_decimal_precision(_other, field) do
     {:error, field: field, message: "must be a decimal amount"}
   end
+
+  @doc """
+  Returns the maximum allowed character length for `:merchant_query`.
+  """
+  @spec max_merchant_query_length() :: pos_integer()
+  def max_merchant_query_length, do: @max_merchant_query_length
+
+  @doc """
+  Returns the maximum allowed item count for `:account_ids` and `:category_ids`.
+  """
+  @spec max_filter_ids_length() :: pos_integer()
+  def max_filter_ids_length, do: @max_filter_ids_length
 end

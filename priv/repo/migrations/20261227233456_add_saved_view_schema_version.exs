@@ -11,6 +11,10 @@ defmodule FinanceSmith.Repo.Migrations.AddSavedViewSchemaVersion do
     alter table(:saved_views, prefix: "core") do
       add(:schema_version, :bigint, null: false, default: 1)
     end
+
+    execute(
+      "UPDATE core.saved_views SET schema_version = 0 WHERE template_id = 'transaction_sheet'"
+    )
   end
 
   def down do

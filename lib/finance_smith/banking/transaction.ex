@@ -141,9 +141,21 @@ defmodule FinanceSmith.Banking.Transaction do
 
       argument :start_date, :date, allow_nil?: true
       argument :end_date, :date, allow_nil?: true
-      argument :account_ids, {:array, :uuid}, allow_nil?: false, default: []
-      argument :category_ids, {:array, :uuid}, allow_nil?: false, default: []
-      argument :merchant_query, :string, allow_nil?: true
+
+      argument :account_ids, {:array, :uuid},
+        allow_nil?: false,
+        default: [],
+        constraints: [max_length: 100]
+
+      argument :category_ids, {:array, :uuid},
+        allow_nil?: false,
+        default: [],
+        constraints: [max_length: 100]
+
+      argument :merchant_query, :string,
+        allow_nil?: true,
+        constraints: [trim?: true, max_length: 200]
+
       argument :include_pending, :boolean, allow_nil?: false, default: true
       argument :min_amount, :decimal, allow_nil?: true
       argument :max_amount, :decimal, allow_nil?: true
@@ -176,19 +188,23 @@ defmodule FinanceSmith.Banking.Transaction do
       argument :account_ids, {:array, :uuid} do
         allow_nil? false
         default []
+        constraints max_length: 100
 
-        description "Filter to specific Account UUIDs; empty list includes all accessible accounts."
+        description "Filter to specific Account UUIDs (max 100); empty list includes all accessible accounts."
       end
 
       argument :category_ids, {:array, :uuid} do
         allow_nil? false
         default []
-        description "Filter to specific MetaCategory UUIDs; empty list includes all categories."
+        constraints max_length: 100
+
+        description "Filter to specific MetaCategory UUIDs (max 100); empty list includes all categories."
       end
 
       argument :merchant_query, :string do
         allow_nil? true
-        description "Case-insensitive substring search against merchant_name."
+        constraints trim?: true, max_length: 200
+        description "Case-insensitive substring search against merchant_name (max 200 chars)."
       end
 
       argument :include_pending, :boolean do
@@ -247,55 +263,28 @@ defmodule FinanceSmith.Banking.Transaction do
         args = input.arguments
         effective_limit = min(args.limit, 100)
 
-        with {:ok, cent_bounds} <- TransactionSheetQuery.validate_and_convert_bounds(args) do
-          filter_params = Map.merge(args, cent_bounds)
+        with {:ok, cent_bounds} <- TransactionSheetQuery.validate_and_convert_bounds(args),
+             base_query = build_sheet_base_query(args, cent_bounds, actor),
+             {:ok, %{total_count: total_count, total_amount_cents: total_amount_cents}} <-
+               Ash.aggregate(
+                 base_query,
+                 [{:total_count, :count}, {:total_amount_cents, :sum, field: :amount}],
+                 actor: actor
+               ),
+             {:ok, records} <- read_sheet_page(base_query, args, effective_limit, actor) do
+          count = total_count || 0
+          rows = Enum.map(records, &format_query_row/1)
 
-          base_query =
-            __MODULE__
-            |> Ash.Query.new()
-            |> TransactionSheetQuery.apply_filters(filter_params, actor)
-
-          with {:ok, %{total_count: total_count, total_amount_cents: total_amount_cents}} <-
-                 Ash.aggregate(
-                   base_query,
-                   [{:total_count, :count}, {:total_amount_cents, :sum, field: :amount}],
-                   actor: actor
-                 ),
-               {:ok, records} <-
-                 base_query
-                 |> TransactionSheetQuery.apply_sort(args.sort_by, args.sort_dir)
-                 |> Ash.Query.load([:account, :meta_category])
-                 |> Ash.Query.limit(effective_limit)
-                 |> Ash.Query.offset(args.offset)
-                 |> Ash.read(actor: actor) do
-            count = total_count || 0
-
-            rows =
-              Enum.map(records, fn txn ->
-                %{
-                  "id" => txn.id,
-                  "posted_at" => Date.to_iso8601(txn.date),
-                  "merchant_name" => txn.merchant_name,
-                  "amount" => TransactionSheetQuery.cents_to_decimal_string(txn.amount),
-                  "is_pending" => txn.is_pending,
-                  "account_id" => txn.account_id,
-                  "account_name" => txn.account && txn.account.name,
-                  "category_id" => txn.meta_category_id,
-                  "category_name" => txn.meta_category && txn.meta_category.name
-                }
-              end)
-
-            {:ok,
-             %{
-               "rows" => rows,
-               "total_count" => count,
-               "total_amount_sum" =>
-                 TransactionSheetQuery.cents_to_decimal_string(total_amount_cents || 0),
-               "limit" => effective_limit,
-               "offset" => args.offset,
-               "has_next_page" => args.offset + length(rows) < count
-             }}
-          end
+          {:ok,
+           %{
+             "rows" => rows,
+             "total_count" => count,
+             "total_amount_sum" =>
+               TransactionSheetQuery.cents_to_decimal_string(total_amount_cents || 0),
+             "limit" => effective_limit,
+             "offset" => args.offset,
+             "has_next_page" => args.offset + length(rows) < count
+           }}
         end
       end
     end
@@ -387,5 +376,36 @@ defmodule FinanceSmith.Banking.Transaction do
 
   identities do
     identity :unique_plaid_id, [:plaid_transaction_id]
+  end
+
+  defp build_sheet_base_query(args, cent_bounds, actor) do
+    filter_params = Map.merge(args, cent_bounds)
+
+    __MODULE__
+    |> Ash.Query.new()
+    |> TransactionSheetQuery.apply_filters(filter_params, actor)
+  end
+
+  defp read_sheet_page(base_query, args, effective_limit, actor) do
+    base_query
+    |> TransactionSheetQuery.apply_sort(args.sort_by, args.sort_dir)
+    |> Ash.Query.load([:account, :meta_category])
+    |> Ash.Query.limit(effective_limit)
+    |> Ash.Query.offset(args.offset)
+    |> Ash.read(actor: actor)
+  end
+
+  defp format_query_row(txn) do
+    %{
+      "id" => txn.id,
+      "posted_at" => Date.to_iso8601(txn.date),
+      "merchant_name" => txn.merchant_name,
+      "amount" => TransactionSheetQuery.cents_to_decimal_string(txn.amount),
+      "is_pending" => txn.is_pending,
+      "account_id" => txn.account_id,
+      "account_name" => txn.account && txn.account.name,
+      "category_id" => txn.meta_category_id,
+      "category_name" => txn.meta_category && txn.meta_category.name
+    }
   end
 end

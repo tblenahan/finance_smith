@@ -84,10 +84,19 @@ defmodule FinanceSmith.Workspace.SavedView do
     publish_all :destroy, ["user", :user_id]
 
     publish_all :create, ["household", :household_id],
-      filter: fn notification -> notification.data.scope == :household end
+      filter: fn notification ->
+        notification.data.scope == :household or
+          match?(
+            %{context: %{saved_view_previous_scope: :household}},
+            notification.changeset
+          )
+      end
 
     publish_all :update, ["household", :household_id],
-      filter: fn notification -> notification.data.scope == :household end
+      filter: fn notification ->
+        notification.data.scope == :household or
+          match?(%{data: %{scope: :household}}, notification.changeset)
+      end
 
     publish_all :destroy, ["household", :household_id],
       filter: fn notification -> notification.data.scope == :household end

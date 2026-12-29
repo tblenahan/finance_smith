@@ -22,19 +22,22 @@ defmodule FinanceSmithWeb.SavedViewRedirectLive do
         {:ok, %SavedView{template_id: template_id}} ->
           {:ok,
            socket
-           |> put_flash(:info, "The #{template_id} view template is not yet interactive.")
+           |> put_flash(
+             :info,
+             "The #{template_id} template has not yet been constructed. Returning to The Ledger."
+           )
            |> push_navigate(to: ~p"/dashboard")}
 
         {:error, _reason} ->
           {:ok,
            socket
-           |> put_flash(:error, "Saved view not found.")
+           |> put_flash(:error, "We have a... discrepancy. The requested view does not exist.")
            |> push_navigate(to: ~p"/transactions")}
       end
     else
       {:ok,
        socket
-       |> put_flash(:error, "Saved view not found.")
+       |> put_flash(:error, "We have a... discrepancy. The requested view does not exist.")
        |> push_navigate(to: ~p"/transactions")}
     end
   end

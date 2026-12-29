@@ -77,7 +77,9 @@ defmodule FinanceSmith.Workspace.ViewRegistryTest do
              }
     end
 
-    test "rejects unknown keys, duplicate atom/string keys, invalid ranges, and >2 decimal places" do
+    test "rejects unknown keys, duplicate atom/string keys, invalid ranges, >2 decimal places, and length overflows" do
+      too_many_uuids = for _ <- 1..101, do: Ash.UUID.generate()
+
       invalid_cases = [
         %{"window" => "7d"},
         %{:sort_by => "asc", "sort_by" => "desc"},
@@ -87,7 +89,10 @@ defmodule FinanceSmith.Workspace.ViewRegistryTest do
         %{"max_amount" => "NaN"},
         %{"sort_by" => "invalid_col"},
         %{"sort_dir" => "sideways"},
-        %{"account_ids" => ["not-a-uuid"]}
+        %{"account_ids" => ["not-a-uuid"]},
+        %{"merchant_query" => String.duplicate("a", 201)},
+        %{"account_ids" => too_many_uuids},
+        %{"category_ids" => too_many_uuids}
       ]
 
       for payload <- invalid_cases do
