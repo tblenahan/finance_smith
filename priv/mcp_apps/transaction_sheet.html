@@ -1,0 +1,1550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Finance Smith — Transaction Sheet</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #000000;
+      --surface: #030712;
+      --header: #111827;
+      --row-hover: rgba(17, 24, 39, 0.7);
+      --border: #1f2937;
+      --border-strong: #374151;
+      --text: #f3f4f6;
+      --text-row: #e5e7eb;
+      --text-muted: #9ca3af;
+      --text-dim: #6b7280;
+      --emerald: #10b981;
+      --emerald-bg: rgba(16, 185, 129, 0.12);
+      --emerald-border: rgba(16, 185, 129, 0.45);
+      --red: #f87171;
+      --red-bg: rgba(239, 68, 68, 0.12);
+      --red-border: rgba(248, 113, 113, 0.45);
+      --amber: #fbbf24;
+      --amber-bg: rgba(245, 158, 11, 0.12);
+      --amber-border: rgba(251, 191, 36, 0.4);
+      --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .root {
+      background: var(--bg);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      padding: 8px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    .topbar-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .topbar-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .scope-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--emerald-border);
+      background: var(--emerald-bg);
+      color: var(--emerald);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .filter-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+      max-width: 220px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kpis {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .kpi {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .kpi-label {
+      color: var(--text-dim);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .kpi-value {
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-value.inflow {
+      color: var(--emerald);
+    }
+
+    .kpi-value.outflow {
+      color: var(--text-row);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 200px;
+      min-width: 0;
+    }
+
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .quick-filter {
+      width: 220px;
+      max-width: 100%;
+      padding: 4px 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      outline: none;
+    }
+
+    .quick-filter::placeholder {
+      color: var(--text-dim);
+    }
+
+    .quick-filter:focus {
+      border-color: var(--emerald);
+    }
+
+    .btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 4px 9px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      color: var(--text-row);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--emerald);
+      color: var(--emerald);
+    }
+
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .btn-select {
+      padding: 3px 6px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      color: var(--text-row);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      outline: none;
+    }
+
+    .btn-select:focus {
+      border-color: var(--emerald);
+    }
+
+    .status-toast {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.04em;
+      color: var(--emerald);
+      white-space: nowrap;
+    }
+
+    .loading-track {
+      height: 2px;
+      background: transparent;
+      overflow: hidden;
+    }
+
+    .loading-bar {
+      height: 2px;
+      width: 35%;
+      background: var(--emerald);
+      transform: translateX(-100%);
+      opacity: 0;
+    }
+
+    .loading-track[data-loading="true"] .loading-bar {
+      opacity: 1;
+      animation: fs-indeterminate 1.1s infinite ease-in-out;
+    }
+
+    @keyframes fs-indeterminate {
+      0% { transform: translateX(-100%); }
+      50% { transform: translateX(180%); }
+      100% { transform: translateX(300%); }
+    }
+
+    .error-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--red-bg);
+      border-bottom: 1px solid var(--red-border);
+      color: var(--red);
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .error-banner[hidden] {
+      display: none;
+    }
+
+    .tsv-drawer {
+      padding: 8px 10px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .tsv-drawer[hidden] {
+      display: none;
+    }
+
+    .tsv-drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--amber);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .tsv-textarea {
+      width: 100%;
+      height: 92px;
+      padding: 6px 8px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      color: var(--text-row);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      resize: none;
+      outline: none;
+    }
+
+    .table-scroll {
+      min-height: 180px;
+      max-height: 420px;
+      overflow: auto;
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      white-space: nowrap;
+      text-align: left;
+      font-size: 12px;
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      padding: 7px 10px;
+      background: var(--header);
+      border-bottom: 1px solid var(--border);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    thead th.num,
+    tbody td.num {
+      text-align: right;
+    }
+
+    .sort-btn {
+      appearance: none;
+      background: none;
+      border: none;
+      padding: 0;
+      color: inherit;
+      font: inherit;
+      letter-spacing: inherit;
+      text-transform: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .sort-btn:hover {
+      color: var(--emerald);
+    }
+
+    .sort-btn[data-active="true"] {
+      color: var(--text);
+    }
+
+    tbody tr {
+      border-bottom: 1px solid rgba(31, 41, 55, 0.7);
+    }
+
+    tbody tr:last-child {
+      border-bottom: none;
+    }
+
+    tbody tr:hover {
+      background: var(--row-hover);
+    }
+
+    tbody td {
+      padding: 6px 10px;
+      vertical-align: middle;
+    }
+
+    .cell-date {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cell-merchant {
+      color: var(--text-row);
+      max-width: 300px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pending-badge {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 5px;
+      border: 1px solid var(--border-strong);
+      border-radius: 3px;
+      background: var(--bg);
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      vertical-align: middle;
+    }
+
+    .cell-category {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .cell-account {
+      color: var(--text-muted);
+    }
+
+    .cell-mask {
+      color: var(--text-dim);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      margin-left: 4px;
+    }
+
+    .cell-amount {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-row);
+    }
+
+    .cell-amount.inflow {
+      color: var(--emerald);
+    }
+
+    .cell-amount.zero {
+      color: var(--text-muted);
+    }
+
+    .empty-state {
+      padding: 44px 16px;
+      text-align: center;
+      font-family: var(--font-mono);
+    }
+
+    .empty-state[hidden] {
+      display: none;
+    }
+
+    .empty-title {
+      color: var(--text-muted);
+      font-size: 12px;
+      margin: 0 0 4px 0;
+    }
+
+    .empty-sub {
+      color: var(--text-dim);
+      font-size: 11px;
+      margin: 0;
+    }
+
+    .footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+
+    .pager {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .page-indicator {
+      color: var(--text-muted);
+      padding: 0 4px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="root" id="app-root">
+    <div class="topbar">
+      <div class="topbar-left" id="filter-pills">
+        <span class="scope-pill" id="scope-pill">HOUSEHOLD</span>
+        <span class="filter-pill" id="empty-filter-pill">All transactions</span>
+      </div>
+      <div class="topbar-right">
+        <div class="kpis">
+          <div class="kpi">
+            <span class="kpi-label">Matched</span>
+            <span class="kpi-value" id="kpi-count">—</span>
+          </div>
+          <div class="kpi">
+            <span class="kpi-label">Net Cash Flow</span>
+            <span class="kpi-value" id="kpi-net">—</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <label for="quick-filter" class="sr-only">Filter current page</label>
+          <input
+            type="search"
+            id="quick-filter"
+            class="quick-filter"
+            placeholder="Filter page..."
+            autocomplete="off"
+          />
+          <span class="status-toast" id="status-toast" aria-live="polite"></span>
+        </div>
+        <div class="toolbar-right">
+          <button type="button" class="btn" id="btn-copy-tsv" disabled>Copy TSV</button>
+        </div>
+      </div>
+
+      <div class="loading-track" id="loading-track" data-loading="true">
+        <div class="loading-bar"></div>
+      </div>
+
+      <div class="error-banner" id="error-banner" role="alert" hidden>
+        <span id="error-message">We have a... discrepancy.</span>
+        <button type="button" class="btn" id="btn-retry">Retry</button>
+      </div>
+
+      <div class="tsv-drawer" id="tsv-drawer" hidden>
+        <div class="tsv-drawer-header">
+          <span>Clipboard restricted — copy selected TSV below</span>
+          <button type="button" class="btn" id="btn-close-tsv">Close</button>
+        </div>
+        <textarea id="tsv-textarea" class="tsv-textarea" readonly aria-label="TSV export"></textarea>
+      </div>
+
+      <div class="table-scroll" id="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">
+                <button type="button" class="sort-btn" data-sort="posted_at" id="sort-posted_at">
+                  Date <span id="ind-posted_at"></span>
+                </button>
+              </th>
+              <th scope="col">
+                <button type="button" class="sort-btn" data-sort="merchant_name" id="sort-merchant_name">
+                  Merchant <span id="ind-merchant_name"></span>
+                </button>
+              </th>
+              <th scope="col">Category</th>
+              <th scope="col">Account</th>
+              <th scope="col" class="num">
+                <button type="button" class="sort-btn" data-sort="amount" id="sort-amount">
+                  Amount <span id="ind-amount"></span>
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody id="ledger-body"></tbody>
+        </table>
+
+        <div class="empty-state" id="empty-state" hidden>
+          <p class="empty-title" id="empty-title">There is no data here. Only an anomaly.</p>
+          <p class="empty-sub" id="empty-sub">Adjust the query filters or switch scope to populate the ledger.</p>
+        </div>
+      </div>
+
+      <div class="footer">
+        <div id="range-summary">Awaiting ledger handshake...</div>
+        <div class="pager">
+          <label for="page-size-select" class="sr-only">Rows per page</label>
+          <select id="page-size-select" class="btn-select" aria-label="Rows per page">
+            <option value="25">25 / page</option>
+            <option value="50" selected>50 / page</option>
+            <option value="100">100 / page</option>
+          </select>
+          <button type="button" class="btn" id="btn-prev" disabled>Prev</button>
+          <span class="page-indicator" id="page-indicator">Page 1 of 1</span>
+          <button type="button" class="btn" id="btn-next" disabled>Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const PROTOCOL_VERSION = "2026-01-26";
+      const ALLOWED_FILTER_KEYS = [
+        "start_date",
+        "end_date",
+        "account_ids",
+        "category_ids",
+        "merchant_query",
+        "include_pending",
+        "min_amount",
+        "max_amount"
+      ];
+      const VALID_SORT_BY = ["posted_at", "merchant_name", "amount"];
+      const VALID_SORT_DIR = ["asc", "desc"];
+      const VALID_SCOPES = ["household", "personal"];
+      const RESIZE_HYSTERESIS_PX = 2;
+
+      const state = {
+        initialized: false,
+        hydrated: false,
+        pendingToolResult: null,
+        baseFilters: {},
+        scope: "household",
+        sortBy: "posted_at",
+        sortDir: "desc",
+        page: 1,
+        pageSize: 50,
+        totalCount: 0,
+        totalPages: 1,
+        totalAmountCents: null,
+        hasPrevPage: false,
+        hasNextPage: false,
+        rows: [],
+        visibleRows: [],
+        quickFilter: "",
+        accountLabels: new Map(),
+        categoryLabels: new Map(),
+        loading: true,
+        requestSeq: 0,
+        toastTimer: null
+      };
+
+      const pendingRpc = new Map();
+      let nextRpcId = 1;
+      let lastReportedWidth = 0;
+      let lastReportedHeight = 0;
+
+      const rootEl = document.getElementById("app-root");
+      const filterPillsEl = document.getElementById("filter-pills");
+      const scopePillEl = document.getElementById("scope-pill");
+      const kpiCountEl = document.getElementById("kpi-count");
+      const kpiNetEl = document.getElementById("kpi-net");
+      const quickFilterEl = document.getElementById("quick-filter");
+      const statusToastEl = document.getElementById("status-toast");
+      const btnCopyTsv = document.getElementById("btn-copy-tsv");
+      const loadingTrackEl = document.getElementById("loading-track");
+      const errorBannerEl = document.getElementById("error-banner");
+      const errorMessageEl = document.getElementById("error-message");
+      const btnRetry = document.getElementById("btn-retry");
+      const tsvDrawerEl = document.getElementById("tsv-drawer");
+      const tsvTextareaEl = document.getElementById("tsv-textarea");
+      const btnCloseTsv = document.getElementById("btn-close-tsv");
+      const ledgerBodyEl = document.getElementById("ledger-body");
+      const emptyStateEl = document.getElementById("empty-state");
+      const emptyTitleEl = document.getElementById("empty-title");
+      const emptySubEl = document.getElementById("empty-sub");
+      const rangeSummaryEl = document.getElementById("range-summary");
+      const pageSizeSelectEl = document.getElementById("page-size-select");
+      const btnPrev = document.getElementById("btn-prev");
+      const btnNext = document.getElementById("btn-next");
+      const pageIndicatorEl = document.getElementById("page-indicator");
+
+      function postToHost(message) {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage(message, "*");
+        }
+      }
+
+      function sendRequest(method, params, timeoutMs) {
+        const id = nextRpcId++;
+        const payload = {
+          jsonrpc: "2.0",
+          id: id,
+          method: method,
+          params: params || {}
+        };
+
+        return new Promise(function (resolve, reject) {
+          const timer = setTimeout(function () {
+            if (pendingRpc.has(id)) {
+              pendingRpc.delete(id);
+              reject(new Error("Request timed out waiting for host response."));
+            }
+          }, timeoutMs || 12000);
+
+          pendingRpc.set(id, { resolve: resolve, reject: reject, timer: timer });
+          postToHost(payload);
+        });
+      }
+
+      function sendNotification(method, params) {
+        postToHost({
+          jsonrpc: "2.0",
+          method: method,
+          params: params || {}
+        });
+      }
+
+      function notifySizeChanged() {
+        if (!state.initialized) {
+          return;
+        }
+        window.requestAnimationFrame(function () {
+          const rect = rootEl.getBoundingClientRect();
+          const width = Math.ceil(rect.width || document.documentElement.scrollWidth || 640);
+          const height = Math.ceil(rect.height || 260);
+          if (
+            Math.abs(height - lastReportedHeight) < RESIZE_HYSTERESIS_PX &&
+            Math.abs(width - lastReportedWidth) < RESIZE_HYSTERESIS_PX
+          ) {
+            return;
+          }
+          lastReportedWidth = width;
+          lastReportedHeight = height;
+          sendNotification("ui/notifications/size-changed", { width: width, height: height });
+        });
+      }
+
+      // Exact decimal string -> integer cents parser (no floating point drift).
+      function decimalStringToCents(raw) {
+        if (typeof raw === "number" && Number.isFinite(raw)) {
+          return Math.round(raw * 100);
+        }
+        if (typeof raw !== "string") {
+          return null;
+        }
+        const trimmed = raw.trim();
+        const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(trimmed);
+        if (!match) {
+          return null;
+        }
+        const sign = match[1] === "-" ? -1 : 1;
+        const dollars = parseInt(match[2], 10);
+        const fracRaw = (match[3] || "").slice(0, 2).padEnd(2, "0");
+        const cents = dollars * 100 + parseInt(fracRaw, 10);
+        return sign * cents;
+      }
+
+      function formatThousands(numStr) {
+        return numStr.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      }
+
+      // Human cash-flow sign convention:
+      // Plaid positive cents (> 0) = outflow/spend -> "-$25.50"
+      // Plaid negative cents (< 0) = inflow/income -> "+$100.00"
+      function formatCashFlowDisplay(plaidCents) {
+        if (plaidCents === null || plaidCents === undefined || Number.isNaN(plaidCents)) {
+          return "—";
+        }
+        if (plaidCents === 0) {
+          return "$0.00";
+        }
+        const abs = Math.abs(plaidCents);
+        const dollars = Math.floor(abs / 100);
+        const rem = String(abs % 100).padStart(2, "0");
+        const sign = plaidCents < 0 ? "+" : "-";
+        return sign + "$" + formatThousands(String(dollars)) + "." + rem;
+      }
+
+      function formatCashFlowTsv(plaidCents) {
+        if (plaidCents === null || plaidCents === undefined || Number.isNaN(plaidCents)) {
+          return "0.00";
+        }
+        if (plaidCents === 0) {
+          return "0.00";
+        }
+        const abs = Math.abs(plaidCents);
+        const dollars = Math.floor(abs / 100);
+        const rem = String(abs % 100).padStart(2, "0");
+        const sign = plaidCents < 0 ? "+" : "-";
+        return sign + String(dollars) + "." + rem;
+      }
+
+      function sanitizeTsvCell(value) {
+        return String(value == null ? "" : value).replace(/[\t\r\n]+/g, " ");
+      }
+
+      function showToast(message, isError) {
+        if (state.toastTimer) {
+          clearTimeout(state.toastTimer);
+        }
+        statusToastEl.style.color = isError ? "var(--red)" : "var(--emerald)";
+        statusToastEl.textContent = message;
+        state.toastTimer = setTimeout(function () {
+          statusToastEl.textContent = "";
+          state.toastTimer = null;
+        }, 3200);
+      }
+
+      function setLoading(isLoading) {
+        state.loading = isLoading;
+        loadingTrackEl.setAttribute("data-loading", isLoading ? "true" : "false");
+        btnPrev.disabled = isLoading || !state.hasPrevPage;
+        btnNext.disabled = isLoading || !state.hasNextPage;
+        btnRetry.disabled = isLoading;
+      }
+
+      function showError(detail) {
+        errorMessageEl.textContent = detail || "We have a... discrepancy.";
+        errorBannerEl.hidden = false;
+        notifySizeChanged();
+      }
+
+      function clearError() {
+        errorBannerEl.hidden = true;
+      }
+
+      function parseJsonSafe(text) {
+        if (typeof text !== "string") {
+          return null;
+        }
+        try {
+          const parsed = JSON.parse(text);
+          return parsed && typeof parsed === "object" ? parsed : null;
+        } catch (_err) {
+          return null;
+        }
+      }
+
+      // Extract tool result payload across divergent MCP Apps host envelopes.
+      function extractPayload(params) {
+        if (!params || typeof params !== "object") {
+          return null;
+        }
+        if (params.structuredContent && typeof params.structuredContent === "object") {
+          return params.structuredContent;
+        }
+        if (
+          params.result &&
+          params.result.structuredContent &&
+          typeof params.result.structuredContent === "object"
+        ) {
+          return params.result.structuredContent;
+        }
+        const contentSources = [
+          params.content,
+          params.result && params.result.content
+        ];
+        for (let s = 0; s < contentSources.length; s++) {
+          const list = contentSources[s];
+          if (Array.isArray(list)) {
+            for (let i = 0; i < list.length; i++) {
+              const item = list[i];
+              if (item && item.type === "text" && typeof item.text === "string") {
+                const parsed = parseJsonSafe(item.text);
+                if (parsed) {
+                  return parsed;
+                }
+              }
+            }
+          }
+        }
+        return null;
+      }
+
+      // Allowlist and strip null/undefined/empty values so non-strict AshAi MCP
+      // JSON schemas never reject tools/call arguments client-side.
+      function sanitizeBaseFilters(raw) {
+        const clean = {};
+        if (!raw || typeof raw !== "object") {
+          return clean;
+        }
+
+        for (let i = 0; i < ALLOWED_FILTER_KEYS.length; i++) {
+          const key = ALLOWED_FILTER_KEYS[i];
+          const val = raw[key];
+          if (val === null || val === undefined || val === "") {
+            continue;
+          }
+          if (Array.isArray(val)) {
+            const nonEmpty = val.filter(function (v) {
+              return typeof v === "string" && v.trim() !== "";
+            });
+            if (nonEmpty.length > 0) {
+              clean[key] = nonEmpty;
+            }
+            continue;
+          }
+          if (key === "include_pending") {
+            if (typeof val === "boolean") {
+              clean[key] = val;
+            }
+            continue;
+          }
+          if (typeof val === "string") {
+            const trimmed = val.trim();
+            if (trimmed !== "") {
+              clean[key] = trimmed;
+            }
+          } else if (typeof val === "number" && Number.isFinite(val)) {
+            clean[key] = String(val);
+          }
+        }
+
+        return clean;
+      }
+
+      function buildFetchInput() {
+        const input = {};
+        const filterKeys = Object.keys(state.baseFilters);
+        for (let i = 0; i < filterKeys.length; i++) {
+          const key = filterKeys[i];
+          const val = state.baseFilters[key];
+          if (val !== null && val !== undefined && val !== "" && (!Array.isArray(val) || val.length > 0)) {
+            input[key] = val;
+          }
+        }
+        if (typeof input.include_pending !== "boolean") {
+          input.include_pending = true;
+        }
+        input.scope = VALID_SCOPES.indexOf(state.scope) >= 0 ? state.scope : "household";
+        input.sort_by = VALID_SORT_BY.indexOf(state.sortBy) >= 0 ? state.sortBy : "posted_at";
+        input.sort_dir = VALID_SORT_DIR.indexOf(state.sortDir) >= 0 ? state.sortDir : "desc";
+        input.page = state.page;
+        input.page_size = state.pageSize;
+        return input;
+      }
+
+      function renderFilterPills() {
+        while (filterPillsEl.firstChild) {
+          filterPillsEl.removeChild(filterPillsEl.firstChild);
+        }
+
+        const scopeEl = document.createElement("span");
+        scopeEl.className = "scope-pill";
+        scopeEl.textContent = state.scope.toUpperCase();
+        filterPillsEl.appendChild(scopeEl);
+
+        const pills = [];
+        const f = state.baseFilters;
+
+        if (f.start_date && f.end_date) {
+          pills.push(f.start_date + " → " + f.end_date);
+        } else if (f.start_date) {
+          pills.push("From " + f.start_date);
+        } else if (f.end_date) {
+          pills.push("To " + f.end_date);
+        }
+
+        if (f.merchant_query) {
+          pills.push("Merchant: " + f.merchant_query);
+        }
+
+        if (Array.isArray(f.account_ids) && f.account_ids.length > 0) {
+          if (f.account_ids.length === 1 && state.accountLabels.has(f.account_ids[0])) {
+            pills.push("Account: " + state.accountLabels.get(f.account_ids[0]));
+          } else {
+            const names = f.account_ids
+              .map(function (id) { return state.accountLabels.get(id); })
+              .filter(Boolean);
+            pills.push(
+              names.length === f.account_ids.length
+                ? "Accounts: " + names.join(", ")
+                : f.account_ids.length + (f.account_ids.length === 1 ? " account" : " accounts")
+            );
+          }
+        }
+
+        if (Array.isArray(f.category_ids) && f.category_ids.length > 0) {
+          if (f.category_ids.length === 1 && state.categoryLabels.has(f.category_ids[0])) {
+            pills.push("Category: " + state.categoryLabels.get(f.category_ids[0]));
+          } else {
+            const catNames = f.category_ids
+              .map(function (id) { return state.categoryLabels.get(id); })
+              .filter(Boolean);
+            pills.push(
+              catNames.length === f.category_ids.length
+                ? "Categories: " + catNames.join(", ")
+                : f.category_ids.length + (f.category_ids.length === 1 ? " category" : " categories")
+            );
+          }
+        }
+
+        if (f.include_pending === false) {
+          pills.push("Posted only");
+        }
+
+        if (f.min_amount !== undefined) {
+          pills.push("Min " + f.min_amount + " (Plaid)");
+        }
+
+        if (f.max_amount !== undefined) {
+          pills.push("Max " + f.max_amount + " (Plaid)");
+        }
+
+        if (pills.length === 0) {
+          const allEl = document.createElement("span");
+          allEl.className = "filter-pill";
+          allEl.textContent = "All transactions";
+          filterPillsEl.appendChild(allEl);
+          return;
+        }
+
+        for (let i = 0; i < pills.length; i++) {
+          const pillEl = document.createElement("span");
+          pillEl.className = "filter-pill";
+          pillEl.textContent = pills[i];
+          pillEl.title = pills[i];
+          filterPillsEl.appendChild(pillEl);
+        }
+      }
+
+      function renderKpis() {
+        kpiCountEl.textContent = formatThousands(String(state.totalCount));
+        kpiNetEl.textContent = formatCashFlowDisplay(state.totalAmountCents);
+        kpiNetEl.className = "kpi-value";
+        if (state.totalAmountCents !== null) {
+          if (state.totalAmountCents < 0) {
+            kpiNetEl.classList.add("inflow");
+          } else if (state.totalAmountCents > 0) {
+            kpiNetEl.classList.add("outflow");
+          }
+        }
+      }
+
+      function renderSortIndicators() {
+        for (let i = 0; i < VALID_SORT_BY.length; i++) {
+          const col = VALID_SORT_BY[i];
+          const btn = document.getElementById("sort-" + col);
+          const ind = document.getElementById("ind-" + col);
+          const active = state.sortBy === col;
+          if (btn) {
+            btn.setAttribute("data-active", active ? "true" : "false");
+          }
+          if (ind) {
+            ind.textContent = active ? (state.sortDir === "asc" ? "↑" : "↓") : "";
+          }
+        }
+      }
+
+      function applyQuickFilterAndRender() {
+        const needle = state.quickFilter.trim().toLowerCase();
+        if (needle === "") {
+          state.visibleRows = state.rows.slice();
+        } else {
+          state.visibleRows = state.rows.filter(function (row) {
+            const cents = typeof row.amount_cents === "number"
+              ? row.amount_cents
+              : decimalStringToCents(row.amount);
+            const hay = [
+              row.posted_at || "",
+              row.merchant_name || "",
+              row.category_name || "",
+              row.account_name || "",
+              row.account_mask || "",
+              row.is_pending ? "pending" : "posted",
+              formatCashFlowDisplay(cents)
+            ].join(" ").toLowerCase();
+            return hay.indexOf(needle) >= 0;
+          });
+        }
+
+        while (ledgerBodyEl.firstChild) {
+          ledgerBodyEl.removeChild(ledgerBodyEl.firstChild);
+        }
+
+        for (let i = 0; i < state.visibleRows.length; i++) {
+          const row = state.visibleRows[i];
+          const tr = document.createElement("tr");
+
+          const tdDate = document.createElement("td");
+          tdDate.className = "cell-date";
+          tdDate.textContent = row.posted_at || "—";
+          tr.appendChild(tdDate);
+
+          const tdMerchant = document.createElement("td");
+          tdMerchant.className = "cell-merchant";
+          tdMerchant.textContent = row.merchant_name || "—";
+          if (row.is_pending) {
+            const pendingSpan = document.createElement("span");
+            pendingSpan.className = "pending-badge";
+            pendingSpan.textContent = "pending";
+            tdMerchant.appendChild(pendingSpan);
+          }
+          tr.appendChild(tdMerchant);
+
+          const tdCategory = document.createElement("td");
+          tdCategory.className = "cell-category";
+          tdCategory.textContent = row.category_name || (row.category_id ? "Uncategorized" : "—");
+          tr.appendChild(tdCategory);
+
+          const tdAccount = document.createElement("td");
+          tdAccount.className = "cell-account";
+          tdAccount.textContent = row.account_name || "—";
+          if (row.account_mask) {
+            const maskSpan = document.createElement("span");
+            maskSpan.className = "cell-mask";
+            maskSpan.textContent = "···" + row.account_mask;
+            tdAccount.appendChild(maskSpan);
+          }
+          tr.appendChild(tdAccount);
+
+          const cents = typeof row.amount_cents === "number"
+            ? row.amount_cents
+            : decimalStringToCents(row.amount);
+          const tdAmount = document.createElement("td");
+          tdAmount.className = "num cell-amount";
+          if (cents !== null && cents < 0) {
+            tdAmount.classList.add("inflow");
+          } else if (cents === 0) {
+            tdAmount.classList.add("zero");
+          }
+          tdAmount.textContent = formatCashFlowDisplay(cents);
+          tr.appendChild(tdAmount);
+
+          ledgerBodyEl.appendChild(tr);
+        }
+
+        if (state.visibleRows.length === 0 && !state.loading) {
+          emptyStateEl.hidden = false;
+          if (state.rows.length > 0 && needle !== "") {
+            emptyTitleEl.textContent = "No rows match this page filter.";
+            emptySubEl.textContent = "Clear the quick-filter or move to another page.";
+          } else {
+            emptyTitleEl.textContent = "There is no data here. Only an anomaly.";
+            emptySubEl.textContent = "Adjust the query filters or switch scope to populate the ledger.";
+          }
+        } else {
+          emptyStateEl.hidden = true;
+        }
+
+        btnCopyTsv.disabled = state.visibleRows.length === 0;
+
+        if (state.totalCount === 0) {
+          rangeSummaryEl.textContent = "0 total";
+        } else {
+          const start = (state.page - 1) * state.pageSize + 1;
+          const end = Math.min(start + state.rows.length - 1, state.totalCount);
+          const baseText =
+            "Showing " +
+            formatThousands(String(start)) +
+            "–" +
+            formatThousands(String(end)) +
+            " of " +
+            formatThousands(String(state.totalCount));
+          rangeSummaryEl.textContent =
+            needle !== ""
+              ? baseText + " (" + state.visibleRows.length + " visible)"
+              : baseText;
+        }
+
+        pageIndicatorEl.textContent = "Page " + state.page + " of " + state.totalPages;
+        btnPrev.disabled = state.loading || !state.hasPrevPage;
+        btnNext.disabled = state.loading || !state.hasNextPage;
+        notifySizeChanged();
+      }
+
+      function learnFilterLabels(rows) {
+        for (let i = 0; i < rows.length; i++) {
+          const r = rows[i];
+          if (r && r.account_id && r.account_name) {
+            state.accountLabels.set(r.account_id, r.account_name);
+          }
+          if (r && r.category_id && r.category_name) {
+            state.categoryLabels.set(r.category_id, r.category_name);
+          }
+        }
+      }
+
+      function fetchPage() {
+        const seq = ++state.requestSeq;
+        clearError();
+        setLoading(true);
+        renderSortIndicators();
+
+        sendRequest(
+          "tools/call",
+          {
+            name: "fetch_transaction_sheet_rows",
+            arguments: { input: buildFetchInput() }
+          },
+          15000
+        )
+          .then(function (result) {
+            if (seq !== state.requestSeq) {
+              return;
+            }
+            if (result && result.isError) {
+              const errText =
+                (result.content && result.content[0] && result.content[0].text) ||
+                "We have a... discrepancy.";
+              setLoading(false);
+              showError(errText);
+              return;
+            }
+
+            const payload = extractPayload(result);
+            if (!payload || !Array.isArray(payload.rows)) {
+              setLoading(false);
+              showError("We have a... discrepancy. Unexpected ledger payload.");
+              return;
+            }
+
+            state.rows = payload.rows;
+            state.page = typeof payload.page === "number" ? payload.page : state.page;
+            state.pageSize = typeof payload.page_size === "number" ? payload.page_size : state.pageSize;
+            state.totalCount = typeof payload.total_count === "number" ? payload.total_count : state.rows.length;
+            state.totalPages = typeof payload.total_pages === "number" ? payload.total_pages : 1;
+            state.totalAmountCents =
+              typeof payload.total_amount_cents === "number"
+                ? payload.total_amount_cents
+                : decimalStringToCents(payload.total_amount_sum);
+            state.hasPrevPage = Boolean(payload.has_prev_page);
+            state.hasNextPage = Boolean(payload.has_next_page);
+            if (VALID_SCOPES.indexOf(payload.scope) >= 0) {
+              state.scope = payload.scope;
+            }
+            if (VALID_SORT_BY.indexOf(payload.sort_by) >= 0) {
+              state.sortBy = payload.sort_by;
+            }
+            if (VALID_SORT_DIR.indexOf(payload.sort_dir) >= 0) {
+              state.sortDir = payload.sort_dir;
+            }
+
+            learnFilterLabels(state.rows);
+            setLoading(false);
+            renderFilterPills();
+            renderKpis();
+            renderSortIndicators();
+            applyQuickFilterAndRender();
+          })
+          .catch(function (err) {
+            if (seq !== state.requestSeq) {
+              return;
+            }
+            setLoading(false);
+            showError("We have a... discrepancy. " + (err && err.message ? err.message : String(err)));
+            applyQuickFilterAndRender();
+          });
+      }
+
+      function hydrateFromToolResult(params) {
+        const payload = extractPayload(params);
+        if (!payload) {
+          showError("We have a... discrepancy. Could not parse tool result.");
+          setLoading(false);
+          return;
+        }
+
+        state.hydrated = true;
+        state.scope = VALID_SCOPES.indexOf(payload.scope) >= 0 ? payload.scope : "household";
+
+        const rawFilters = payload.filters && typeof payload.filters === "object"
+          ? payload.filters
+          : {};
+        state.baseFilters = sanitizeBaseFilters(rawFilters);
+
+        state.sortBy = VALID_SORT_BY.indexOf(rawFilters.sort_by) >= 0 ? rawFilters.sort_by : "posted_at";
+        state.sortDir = VALID_SORT_DIR.indexOf(rawFilters.sort_dir) >= 0 ? rawFilters.sort_dir : "desc";
+        state.page = 1;
+        state.totalCount = typeof payload.total_count === "number" ? payload.total_count : 0;
+        state.totalAmountCents = decimalStringToCents(payload.total_amount_sum);
+        state.quickFilter = "";
+        quickFilterEl.value = "";
+
+        renderFilterPills();
+        renderKpis();
+        renderSortIndicators();
+        fetchPage();
+      }
+
+      function buildTsvString() {
+        const lines = ["Date\tMerchant\tStatus\tCategory\tAccount\tAmount"];
+        for (let i = 0; i < state.visibleRows.length; i++) {
+          const r = state.visibleRows[i];
+          const cents = typeof r.amount_cents === "number"
+            ? r.amount_cents
+            : decimalStringToCents(r.amount);
+          const acct = r.account_mask
+            ? (r.account_name || "") + " ···" + r.account_mask
+            : (r.account_name || "");
+          lines.push(
+            [
+              sanitizeTsvCell(r.posted_at || ""),
+              sanitizeTsvCell(r.merchant_name || ""),
+              r.is_pending ? "pending" : "posted",
+              sanitizeTsvCell(r.category_name || ""),
+              sanitizeTsvCell(acct),
+              formatCashFlowTsv(cents)
+            ].join("\t")
+          );
+        }
+        return lines.join("\n");
+      }
+
+      function openTsvDrawer(tsv) {
+        tsvTextareaEl.value = tsv;
+        tsvDrawerEl.hidden = false;
+        tsvTextareaEl.focus();
+        tsvTextareaEl.select();
+        notifySizeChanged();
+      }
+
+      function fallbackExecCommandCopy(tsv) {
+        try {
+          const temp = document.createElement("textarea");
+          temp.value = tsv;
+          temp.setAttribute("readonly", "");
+          temp.style.position = "fixed";
+          temp.style.left = "-9999px";
+          temp.style.top = "0";
+          document.body.appendChild(temp);
+          temp.select();
+          const ok = document.execCommand && document.execCommand("copy");
+          document.body.removeChild(temp);
+          return Boolean(ok);
+        } catch (_err) {
+          return false;
+        }
+      }
+
+      function clipboardApiAllowed() {
+        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+          return false;
+        }
+        const policy = document.permissionsPolicy || document.featurePolicy;
+        if (policy && typeof policy.allowsFeature === "function") {
+          try {
+            return policy.allowsFeature("clipboard-write");
+          } catch (_err) {
+            return true;
+          }
+        }
+        return true;
+      }
+
+      function copyTsv() {
+        if (state.visibleRows.length === 0) {
+          return;
+        }
+        const tsv = buildTsvString();
+
+        if (clipboardApiAllowed()) {
+          navigator.clipboard.writeText(tsv).then(
+            function () {
+              tsvDrawerEl.hidden = true;
+              showToast("Copied to clipboard. Inevitable.", false);
+              notifySizeChanged();
+            },
+            function () {
+              if (fallbackExecCommandCopy(tsv)) {
+                tsvDrawerEl.hidden = true;
+                showToast("Copied to clipboard. Inevitable.", false);
+                notifySizeChanged();
+              } else {
+                openTsvDrawer(tsv);
+              }
+            }
+          );
+        } else if (fallbackExecCommandCopy(tsv)) {
+          tsvDrawerEl.hidden = true;
+          showToast("Copied to clipboard. Inevitable.", false);
+          notifySizeChanged();
+        } else {
+          openTsvDrawer(tsv);
+        }
+      }
+
+      // Attach listener before ui/initialize so early host notifications are buffered safely.
+      window.addEventListener("message", function (event) {
+        const data = event.data;
+        if (!data || typeof data !== "object" || data.jsonrpc !== "2.0") {
+          return;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(data, "id") && !data.method) {
+          const entry = pendingRpc.get(data.id);
+          if (entry) {
+            clearTimeout(entry.timer);
+            pendingRpc.delete(data.id);
+            if (data.error) {
+              entry.reject(new Error(data.error.message || JSON.stringify(data.error)));
+            } else {
+              entry.resolve(data.result);
+            }
+          }
+          return;
+        }
+
+        if (data.method === "ui/notifications/tool-result") {
+          if (state.initialized) {
+            hydrateFromToolResult(data.params || {});
+          } else {
+            state.pendingToolResult = data.params || {};
+          }
+        } else if (data.method === "ui/resource-teardown" && Object.prototype.hasOwnProperty.call(data, "id")) {
+          postToHost({ jsonrpc: "2.0", id: data.id, result: {} });
+        }
+      });
+
+      for (let i = 0; i < VALID_SORT_BY.length; i++) {
+        (function (col) {
+          const btn = document.getElementById("sort-" + col);
+          if (btn) {
+            btn.addEventListener("click", function () {
+              if (!state.hydrated) {
+                return;
+              }
+              if (state.sortBy === col) {
+                state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+              } else {
+                state.sortBy = col;
+                state.sortDir = "desc";
+              }
+              state.page = 1;
+              fetchPage();
+            });
+          }
+        })(VALID_SORT_BY[i]);
+      }
+
+      btnPrev.addEventListener("click", function () {
+        if (!state.loading && state.hasPrevPage && state.page > 1) {
+          state.page -= 1;
+          fetchPage();
+        }
+      });
+
+      btnNext.addEventListener("click", function () {
+        if (!state.loading && state.hasNextPage) {
+          state.page += 1;
+          fetchPage();
+        }
+      });
+
+      pageSizeSelectEl.addEventListener("change", function () {
+        const nextSize = parseInt(pageSizeSelectEl.value, 10);
+        if (nextSize === 25 || nextSize === 50 || nextSize === 100) {
+          state.pageSize = nextSize;
+          state.page = 1;
+          if (state.hydrated) {
+            fetchPage();
+          }
+        }
+      });
+
+      quickFilterEl.addEventListener("input", function () {
+        state.quickFilter = quickFilterEl.value || "";
+        applyQuickFilterAndRender();
+      });
+
+      btnCopyTsv.addEventListener("click", copyTsv);
+      btnCloseTsv.addEventListener("click", function () {
+        tsvDrawerEl.hidden = true;
+        notifySizeChanged();
+      });
+      btnRetry.addEventListener("click", function () {
+        if (state.hydrated) {
+          fetchPage();
+        }
+      });
+
+      if (typeof ResizeObserver === "function") {
+        const observer = new ResizeObserver(function () {
+          notifySizeChanged();
+        });
+        observer.observe(rootEl);
+      }
+
+      // Initialize MCP Apps 2026-01-26 handshake immediately.
+      sendRequest(
+        "ui/initialize",
+        {
+          protocolVersion: PROTOCOL_VERSION,
+          appInfo: {
+            name: "finance-smith-transaction-sheet",
+            version: "1.0.0"
+          },
+          appCapabilities: {}
+        },
+        8000
+      )
+        .then(function () {
+          state.initialized = true;
+          sendNotification("ui/notifications/initialized", {});
+          notifySizeChanged();
+
+          if (state.pendingToolResult) {
+            const buffered = state.pendingToolResult;
+            state.pendingToolResult = null;
+            hydrateFromToolResult(buffered);
+          }
+        })
+        .catch(function (err) {
+          setLoading(false);
+          showError("We have a... discrepancy. Handshake failed: " + (err && err.message ? err.message : String(err)));
+        });
+    })();
+  </script>
+</body>
+</html>

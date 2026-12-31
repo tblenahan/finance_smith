@@ -125,6 +125,53 @@ defmodule FinanceSmith.Banking.TransactionSheetQuery do
     Ash.Query.sort(query, sorts)
   end
 
+  @doc """
+  Serializes `TransactionSheet` filter/sort arguments into a sparse, JSON-safe
+  string-keyed map, omitting `nil` and empty-list values so non-strict MCP JSON
+  schemas (`strict?: false`) accept the map cleanly.
+  """
+  @spec serialize_sparse_filters(map()) :: map()
+  def serialize_sparse_filters(args) when is_map(args) do
+    %{
+      "include_pending" => Map.get(args, :include_pending, true),
+      "sort_by" => args |> Map.get(:sort_by, :posted_at) |> serialize_enum(:posted_at),
+      "sort_dir" => args |> Map.get(:sort_dir, :desc) |> serialize_enum(:desc)
+    }
+    |> put_date("start_date", Map.get(args, :start_date))
+    |> put_date("end_date", Map.get(args, :end_date))
+    |> put_non_empty_list("account_ids", Map.get(args, :account_ids))
+    |> put_non_empty_list("category_ids", Map.get(args, :category_ids))
+    |> put_non_empty_string("merchant_query", Map.get(args, :merchant_query))
+    |> put_decimal("min_amount", Map.get(args, :min_amount))
+    |> put_decimal("max_amount", Map.get(args, :max_amount))
+  end
+
+  defp serialize_enum(val, _default) when is_atom(val) and not is_nil(val),
+    do: Atom.to_string(val)
+
+  defp serialize_enum(val, _default) when is_binary(val) and val != "", do: val
+  defp serialize_enum(_val, default), do: Atom.to_string(default)
+
+  defp put_date(map, key, %Date{} = date), do: Map.put(map, key, Date.to_iso8601(date))
+  defp put_date(map, _key, _other), do: map
+
+  defp put_non_empty_list(map, key, [_ | _] = list), do: Map.put(map, key, list)
+  defp put_non_empty_list(map, _key, _other), do: map
+
+  defp put_non_empty_string(map, key, value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> map
+      trimmed -> Map.put(map, key, trimmed)
+    end
+  end
+
+  defp put_non_empty_string(map, _key, _other), do: map
+
+  defp put_decimal(map, key, %Decimal{} = value),
+    do: Map.put(map, key, Decimal.to_string(value, :normal))
+
+  defp put_decimal(map, _key, _other), do: map
+
   defp validate_date_order(%Date{} = start_date, %Date{} = end_date) do
     if Date.compare(start_date, end_date) == :gt do
       {:error,

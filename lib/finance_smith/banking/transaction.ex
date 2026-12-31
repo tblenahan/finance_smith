@@ -173,7 +173,7 @@ defmodule FinanceSmith.Banking.Transaction do
     end
 
     action :query_transactions, :map do
-      description "Query transactions visible to the current user with bounded pagination (default limit 25, max 100) plus whole-dataset Postgres totals (total_count, total_amount_sum). Amounts use Plaid-signed USD dollars (+25.50 = $25.50 outflow/spend, -100.00 = $100.00 inflow/refund)."
+      description "Query transactions visible to the current user (household or personal scope), returning whole-dataset Postgres totals (total_count, total_amount_sum), sparse validated filters, and up to 5 top_rows while rendering the interactive Transaction Sheet UI. SIGN CONVENTION (Plaid USD): POSITIVE amounts (+25.50) are OUTFLOWS / SPENDING (money leaving the account); NEGATIVE amounts (-100.00) are INFLOWS / INCOME / REFUNDS (money entering the account)."
 
       argument :start_date, :date do
         allow_nil? true
@@ -216,13 +216,13 @@ defmodule FinanceSmith.Banking.Transaction do
       argument :min_amount, :decimal do
         allow_nil? true
 
-        description "Inclusive lower bound in Plaid-signed USD dollars (+25.50 = outflow, -100.00 = inflow; max 2 decimal places)."
+        description "Inclusive lower bound in Plaid-signed USD dollars (+25.50 = outflow/spend, -100.00 = inflow/income/refund; max 2 decimal places)."
       end
 
       argument :max_amount, :decimal do
         allow_nil? true
 
-        description "Inclusive upper bound in Plaid-signed USD dollars (+25.50 = outflow, -100.00 = inflow; max 2 decimal places)."
+        description "Inclusive upper bound in Plaid-signed USD dollars (+25.50 = outflow/spend, -100.00 = inflow/income/refund; max 2 decimal places)."
       end
 
       argument :sort_by, TransactionSheetSortBy do
@@ -244,24 +244,9 @@ defmodule FinanceSmith.Banking.Transaction do
         description "Scope of transactions: household (default, all household-visible rows) or personal (actor-owned accounts only)."
       end
 
-      argument :limit, :integer do
-        allow_nil? false
-        default 25
-        constraints min: 1
-        description "Maximum rows returned for this page (clamped to 100)."
-      end
-
-      argument :offset, :integer do
-        allow_nil? false
-        default 0
-        constraints min: 0
-        description "Zero-based row offset for paging through results."
-      end
-
       run fn input, context ->
         actor = context.actor
         args = input.arguments
-        effective_limit = min(args.limit, 100)
 
         with {:ok, cent_bounds} <- TransactionSheetQuery.validate_and_convert_bounds(args),
              base_query = build_sheet_base_query(args, cent_bounds, actor),
@@ -271,19 +256,145 @@ defmodule FinanceSmith.Banking.Transaction do
                  [{:total_count, :count}, {:total_amount_cents, :sum, field: :amount}],
                  actor: actor
                ),
-             {:ok, records} <- read_sheet_page(base_query, args, effective_limit, actor) do
+             {:ok, preview_records} <- read_preview_rows(base_query, args, actor) do
           count = total_count || 0
-          rows = Enum.map(records, &format_query_row/1)
+          cents = normalize_cents(total_amount_cents)
+          total_amount_sum = TransactionSheetQuery.cents_to_decimal_string(cents)
+
+          {:ok,
+           %{
+             "summary" => format_query_summary(count, cents, args.scope),
+             "total_count" => count,
+             "total_amount_sum" => total_amount_sum,
+             "scope" => Atom.to_string(args.scope),
+             "filters" => TransactionSheetQuery.serialize_sparse_filters(args),
+             "top_rows" => Enum.map(preview_records, &format_preview_row/1)
+           }}
+        end
+      end
+    end
+
+    action :fetch_transaction_sheet_rows, :map do
+      description "App-only paginated and sorted transaction sheet query invoked by the Transaction Sheet MCP App iframe. Returns Plaid-signed USD amounts (+25.50 = outflow/spend, -100.00 = inflow/income/refund)."
+
+      argument :start_date, :date do
+        allow_nil? true
+        description "Inclusive lower bound (YYYY-MM-DD) on transaction posted date."
+      end
+
+      argument :end_date, :date do
+        allow_nil? true
+        description "Inclusive upper bound (YYYY-MM-DD) on transaction posted date."
+      end
+
+      argument :account_ids, {:array, :uuid} do
+        allow_nil? false
+        default []
+        constraints max_length: 100
+
+        description "Filter to specific Account UUIDs (max 100); empty list includes all accessible accounts."
+      end
+
+      argument :category_ids, {:array, :uuid} do
+        allow_nil? false
+        default []
+        constraints max_length: 100
+
+        description "Filter to specific MetaCategory UUIDs (max 100); empty list includes all categories."
+      end
+
+      argument :merchant_query, :string do
+        allow_nil? true
+        constraints trim?: true, max_length: 200
+        description "Case-insensitive substring search against merchant_name (max 200 chars)."
+      end
+
+      argument :include_pending, :boolean do
+        allow_nil? false
+        default true
+        description "When false, excludes pending (unposted) transactions."
+      end
+
+      argument :min_amount, :decimal do
+        allow_nil? true
+
+        description "Inclusive lower bound in Plaid-signed USD dollars (+25.50 = outflow/spend, -100.00 = inflow/income/refund; max 2 decimal places)."
+      end
+
+      argument :max_amount, :decimal do
+        allow_nil? true
+
+        description "Inclusive upper bound in Plaid-signed USD dollars (+25.50 = outflow/spend, -100.00 = inflow/income/refund; max 2 decimal places)."
+      end
+
+      argument :sort_by, TransactionSheetSortBy do
+        allow_nil? false
+        default :posted_at
+        description "Sort column: posted_at, amount, or merchant_name."
+      end
+
+      argument :sort_dir, SortDirection do
+        allow_nil? false
+        default :desc
+        description "Sort direction: asc or desc."
+      end
+
+      argument :scope, SavedViewScope do
+        allow_nil? false
+        default :household
+
+        description "Scope of transactions: household (default, all household-visible rows) or personal (actor-owned accounts only)."
+      end
+
+      argument :page, :integer do
+        allow_nil? false
+        default 1
+        constraints min: 1, max: 10_000
+        description "1-indexed page number."
+      end
+
+      argument :page_size, :integer do
+        allow_nil? false
+        default 50
+        constraints min: 1, max: 100
+        description "Rows per page (min 1, max 100)."
+      end
+
+      run fn input, context ->
+        actor = context.actor
+        args = input.arguments
+        offset = (args.page - 1) * args.page_size
+
+        with {:ok, cent_bounds} <- TransactionSheetQuery.validate_and_convert_bounds(args),
+             base_query = build_sheet_base_query(args, cent_bounds, actor),
+             {:ok, %{total_count: total_count, total_amount_cents: total_amount_cents}} <-
+               Ash.aggregate(
+                 base_query,
+                 [{:total_count, :count}, {:total_amount_cents, :sum, field: :amount}],
+                 actor: actor
+               ),
+             {:ok, records} <- read_sheet_page(base_query, args, args.page_size, offset, actor) do
+          count = total_count || 0
+          cents = normalize_cents(total_amount_cents)
+          rows = Enum.map(records, &format_sheet_row/1)
+
+          total_pages =
+            if count == 0, do: 1, else: div(count + args.page_size - 1, args.page_size)
 
           {:ok,
            %{
              "rows" => rows,
+             "page" => args.page,
+             "page_size" => args.page_size,
              "total_count" => count,
-             "total_amount_sum" =>
-               TransactionSheetQuery.cents_to_decimal_string(total_amount_cents || 0),
-             "limit" => effective_limit,
-             "offset" => args.offset,
-             "has_next_page" => args.offset + length(rows) < count
+             "total_pages" => total_pages,
+             "total_amount_sum" => TransactionSheetQuery.cents_to_decimal_string(cents),
+             "total_amount_cents" => cents,
+             "has_prev_page" => args.page > 1,
+             "has_next_page" => offset + length(rows) < count,
+             "scope" => Atom.to_string(args.scope),
+             "sort_by" => Atom.to_string(args.sort_by),
+             "sort_dir" => Atom.to_string(args.sort_dir)
            }}
         end
       end
@@ -291,7 +402,7 @@ defmodule FinanceSmith.Banking.Transaction do
   end
 
   policies do
-    policy action(:query_transactions) do
+    policy action([:query_transactions, :fetch_transaction_sheet_rows]) do
       authorize_if FinanceSmith.Checks.AuthenticatedHouseholdActor
     end
 
@@ -386,24 +497,69 @@ defmodule FinanceSmith.Banking.Transaction do
     |> TransactionSheetQuery.apply_filters(filter_params, actor)
   end
 
-  defp read_sheet_page(base_query, args, effective_limit, actor) do
+  defp read_preview_rows(base_query, args, actor) do
     base_query
     |> TransactionSheetQuery.apply_sort(args.sort_by, args.sort_dir)
-    |> Ash.Query.load([:account, :meta_category])
-    |> Ash.Query.limit(effective_limit)
-    |> Ash.Query.offset(args.offset)
+    |> Ash.Query.select([:id, :date, :merchant_name, :amount, :is_pending])
+    |> Ash.Query.limit(5)
+    |> Ash.Query.offset(0)
     |> Ash.read(actor: actor)
   end
 
-  defp format_query_row(txn) do
+  defp read_sheet_page(base_query, args, page_size, offset, actor) do
+    base_query
+    |> TransactionSheetQuery.apply_sort(args.sort_by, args.sort_dir)
+    |> Ash.Query.load([:account, :meta_category])
+    |> Ash.Query.limit(page_size)
+    |> Ash.Query.offset(offset)
+    |> Ash.read(actor: actor)
+  end
+
+  defp normalize_cents(nil), do: 0
+  defp normalize_cents(cents) when is_integer(cents), do: cents
+
+  defp normalize_cents(%Decimal{} = value) do
+    value |> Decimal.round(0) |> Decimal.to_integer()
+  end
+
+  defp format_query_summary(count, cents, scope) when cents > 0 do
+    abs_str = TransactionSheetQuery.cents_to_decimal_string(cents)
+
+    "Matched #{count} transactions (#{scope} scope): net OUTFLOW/SPEND of $#{abs_str} " <>
+      "(Plaid-signed +#{abs_str} USD; positive = outflow/spend, negative = inflow/income/refund)."
+  end
+
+  defp format_query_summary(count, cents, scope) when cents < 0 do
+    abs_str = TransactionSheetQuery.cents_to_decimal_string(abs(cents))
+
+    "Matched #{count} transactions (#{scope} scope): net INFLOW/INCOME of $#{abs_str} " <>
+      "(Plaid-signed -#{abs_str} USD; positive = outflow/spend, negative = inflow/income/refund)."
+  end
+
+  defp format_query_summary(count, _cents, scope) do
+    "Matched #{count} transactions (#{scope} scope): net $0.00 " <>
+      "(Plaid-signed 0.00 USD; positive = outflow/spend, negative = inflow/income/refund)."
+  end
+
+  defp format_preview_row(txn) do
+    %{
+      "posted_at" => Date.to_iso8601(txn.date),
+      "merchant_name" => txn.merchant_name,
+      "amount" => TransactionSheetQuery.cents_to_decimal_string(txn.amount)
+    }
+  end
+
+  defp format_sheet_row(txn) do
     %{
       "id" => txn.id,
       "posted_at" => Date.to_iso8601(txn.date),
       "merchant_name" => txn.merchant_name,
       "amount" => TransactionSheetQuery.cents_to_decimal_string(txn.amount),
+      "amount_cents" => normalize_cents(txn.amount),
       "is_pending" => txn.is_pending,
       "account_id" => txn.account_id,
       "account_name" => txn.account && txn.account.name,
+      "account_mask" => txn.account && txn.account.mask,
       "category_id" => txn.meta_category_id,
       "category_name" => txn.meta_category && txn.meta_category.name
     }
