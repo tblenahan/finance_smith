@@ -186,4 +186,32 @@ defmodule FinanceSmith.Identity.McpApiTokenTest do
       assert {:error, :unauthorized} = Identity.authenticate_mcp_token(raw_token)
     end
   end
+
+  describe "FinanceSmith.Release.McpTokens" do
+    test "issues, lists, and revokes tokens without Mix" do
+      alias FinanceSmith.Release.McpTokens
+
+      user = register_user!()
+
+      assert {:ok, %{token: token, raw_token: raw_token}} =
+               McpTokens.issue(user.email, name: "Release Token", ttl_days: 7)
+
+      assert String.starts_with?(raw_token, "fs_mcp_")
+      assert {:ok, authed} = Identity.authenticate_mcp_token(raw_token)
+      assert authed.id == user.id
+
+      assert {:ok, tokens} = McpTokens.list(user.email)
+      assert Enum.any?(tokens, &(&1.id == token.id and &1.name == "Release Token"))
+
+      assert {:ok, revoked} = McpTokens.revoke(token.id)
+      assert %DateTime{} = revoked.revoked_at
+      assert {:error, :unauthorized} = Identity.authenticate_mcp_token(raw_token)
+
+      assert {:error, {:user_not_found, "missing@example.com"}} =
+               McpTokens.issue("missing@example.com")
+
+      assert {:error, {:invalid_option, _}} =
+               McpTokens.issue(user.email, ttl_days: 7, no_expiry: true)
+    end
+  end
 end

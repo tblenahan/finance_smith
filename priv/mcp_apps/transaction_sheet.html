@@ -233,6 +233,10 @@
       cursor: not-allowed;
     }
 
+    .btn[hidden] {
+      display: none;
+    }
+
     .btn-select {
       padding: 3px 6px;
       background: var(--surface);
@@ -246,6 +250,11 @@
 
     .btn-select:focus {
       border-color: var(--emerald);
+    }
+
+    .btn-select:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
 
     .status-toast {
@@ -388,8 +397,13 @@
       gap: 4px;
     }
 
-    .sort-btn:hover {
+    .sort-btn:hover:not(:disabled) {
       color: var(--emerald);
+    }
+
+    .sort-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
 
     .sort-btn[data-active="true"] {
@@ -685,6 +699,7 @@
         accountLabels: new Map(),
         categoryLabels: new Map(),
         loading: true,
+        retryTarget: null,
         requestSeq: 0,
         toastTimer: null
       };
@@ -718,6 +733,9 @@
       const btnPrev = document.getElementById("btn-prev");
       const btnNext = document.getElementById("btn-next");
       const pageIndicatorEl = document.getElementById("page-indicator");
+      const sortButtons = VALID_SORT_BY.map(function (col) {
+        return document.getElementById("sort-" + col);
+      }).filter(Boolean);
 
       function postToHost(message) {
         if (window.parent && window.parent !== window) {
@@ -831,7 +849,11 @@
       }
 
       function sanitizeTsvCell(value) {
-        return String(value == null ? "" : value).replace(/[\t\r\n]+/g, " ");
+        const cleaned = String(value == null ? "" : value).replace(/[\t\r\n\v\f]+/g, " ");
+        if (/^\s*[=+\-@|%]/.test(cleaned)) {
+          return "'" + cleaned;
+        }
+        return cleaned;
       }
 
       function showToast(message, isError) {
@@ -852,10 +874,15 @@
         btnPrev.disabled = isLoading || !state.hasPrevPage;
         btnNext.disabled = isLoading || !state.hasNextPage;
         btnRetry.disabled = isLoading;
+        pageSizeSelectEl.disabled = isLoading || !state.hydrated;
+        for (let i = 0; i < sortButtons.length; i++) {
+          sortButtons[i].disabled = isLoading || !state.hydrated;
+        }
       }
 
       function showError(detail) {
         errorMessageEl.textContent = detail || "We have a... discrepancy.";
+        btnRetry.hidden = !state.hydrated;
         errorBannerEl.hidden = false;
         notifySizeChanged();
       }
@@ -864,13 +891,17 @@
         errorBannerEl.hidden = true;
       }
 
+      function isPlainObject(val) {
+        return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+      }
+
       function parseJsonSafe(text) {
         if (typeof text !== "string") {
           return null;
         }
         try {
           const parsed = JSON.parse(text);
-          return parsed && typeof parsed === "object" ? parsed : null;
+          return isPlainObject(parsed) ? parsed : null;
         } catch (_err) {
           return null;
         }
@@ -878,17 +909,13 @@
 
       // Extract tool result payload across divergent MCP Apps host envelopes.
       function extractPayload(params) {
-        if (!params || typeof params !== "object") {
+        if (!isPlainObject(params)) {
           return null;
         }
-        if (params.structuredContent && typeof params.structuredContent === "object") {
+        if (isPlainObject(params.structuredContent)) {
           return params.structuredContent;
         }
-        if (
-          params.result &&
-          params.result.structuredContent &&
-          typeof params.result.structuredContent === "object"
-        ) {
+        if (params.result && isPlainObject(params.result.structuredContent)) {
           return params.result.structuredContent;
         }
         const contentSources = [
@@ -916,7 +943,7 @@
       // JSON schemas never reject tools/call arguments client-side.
       function sanitizeBaseFilters(raw) {
         const clean = {};
-        if (!raw || typeof raw !== "object") {
+        if (!isPlainObject(raw)) {
           return clean;
         }
 
@@ -954,7 +981,20 @@
         return clean;
       }
 
-      function buildFetchInput() {
+      function normalizeRequestTarget(req) {
+        const r = isPlainObject(req) ? req : {};
+        return {
+          page: typeof r.page === "number" && r.page >= 1 ? r.page : state.page,
+          pageSize:
+            r.pageSize === 25 || r.pageSize === 50 || r.pageSize === 100
+              ? r.pageSize
+              : state.pageSize,
+          sortBy: VALID_SORT_BY.indexOf(r.sortBy) >= 0 ? r.sortBy : state.sortBy,
+          sortDir: VALID_SORT_DIR.indexOf(r.sortDir) >= 0 ? r.sortDir : state.sortDir
+        };
+      }
+
+      function buildFetchInput(target) {
         const input = {};
         const filterKeys = Object.keys(state.baseFilters);
         for (let i = 0; i < filterKeys.length; i++) {
@@ -968,10 +1008,10 @@
           input.include_pending = true;
         }
         input.scope = VALID_SCOPES.indexOf(state.scope) >= 0 ? state.scope : "household";
-        input.sort_by = VALID_SORT_BY.indexOf(state.sortBy) >= 0 ? state.sortBy : "posted_at";
-        input.sort_dir = VALID_SORT_DIR.indexOf(state.sortDir) >= 0 ? state.sortDir : "desc";
-        input.page = state.page;
-        input.page_size = state.pageSize;
+        input.sort_by = VALID_SORT_BY.indexOf(target.sortBy) >= 0 ? target.sortBy : "posted_at";
+        input.sort_dir = VALID_SORT_DIR.indexOf(target.sortDir) >= 0 ? target.sortDir : "desc";
+        input.page = target.page;
+        input.page_size = target.pageSize;
         return input;
       }
 
@@ -1216,7 +1256,9 @@
         }
       }
 
-      function fetchPage() {
+      function fetchPage(req) {
+        const target = normalizeRequestTarget(req);
+        state.retryTarget = target;
         const seq = ++state.requestSeq;
         clearError();
         setLoading(true);
@@ -1226,7 +1268,7 @@
           "tools/call",
           {
             name: "fetch_transaction_sheet_rows",
-            arguments: { input: buildFetchInput() }
+            arguments: { input: buildFetchInput(target) }
           },
           15000
         )
@@ -1238,21 +1280,30 @@
               const errText =
                 (result.content && result.content[0] && result.content[0].text) ||
                 "We have a... discrepancy.";
+              pageSizeSelectEl.value = String(state.pageSize);
               setLoading(false);
+              renderSortIndicators();
+              applyQuickFilterAndRender();
               showError(errText);
               return;
             }
 
             const payload = extractPayload(result);
             if (!payload || !Array.isArray(payload.rows)) {
+              pageSizeSelectEl.value = String(state.pageSize);
               setLoading(false);
+              renderSortIndicators();
+              applyQuickFilterAndRender();
               showError("We have a... discrepancy. Unexpected ledger payload.");
               return;
             }
 
             state.rows = payload.rows;
-            state.page = typeof payload.page === "number" ? payload.page : state.page;
-            state.pageSize = typeof payload.page_size === "number" ? payload.page_size : state.pageSize;
+            state.page = typeof payload.page === "number" ? payload.page : target.page;
+            state.pageSize =
+              payload.page_size === 25 || payload.page_size === 50 || payload.page_size === 100
+                ? payload.page_size
+                : target.pageSize;
             state.totalCount = typeof payload.total_count === "number" ? payload.total_count : state.rows.length;
             state.totalPages = typeof payload.total_pages === "number" ? payload.total_pages : 1;
             state.totalAmountCents =
@@ -1264,12 +1315,10 @@
             if (VALID_SCOPES.indexOf(payload.scope) >= 0) {
               state.scope = payload.scope;
             }
-            if (VALID_SORT_BY.indexOf(payload.sort_by) >= 0) {
-              state.sortBy = payload.sort_by;
-            }
-            if (VALID_SORT_DIR.indexOf(payload.sort_dir) >= 0) {
-              state.sortDir = payload.sort_dir;
-            }
+            state.sortBy = VALID_SORT_BY.indexOf(payload.sort_by) >= 0 ? payload.sort_by : target.sortBy;
+            state.sortDir = VALID_SORT_DIR.indexOf(payload.sort_dir) >= 0 ? payload.sort_dir : target.sortDir;
+            state.retryTarget = null;
+            pageSizeSelectEl.value = String(state.pageSize);
 
             learnFilterLabels(state.rows);
             setLoading(false);
@@ -1282,30 +1331,44 @@
             if (seq !== state.requestSeq) {
               return;
             }
+            pageSizeSelectEl.value = String(state.pageSize);
             setLoading(false);
-            showError("We have a... discrepancy. " + (err && err.message ? err.message : String(err)));
+            renderSortIndicators();
             applyQuickFilterAndRender();
+            showError("We have a... discrepancy. " + (err && err.message ? err.message : String(err)));
           });
       }
 
       function hydrateFromToolResult(params) {
+        if (params && (params.isError || (params.result && params.result.isError))) {
+          const errObj = params.isError ? params : params.result;
+          const errText =
+            (errObj.content && errObj.content[0] && errObj.content[0].text) ||
+            "We have a... discrepancy. The initial query failed.";
+          setLoading(false);
+          rangeSummaryEl.textContent = "Query failed";
+          showError(errText);
+          return;
+        }
+
         const payload = extractPayload(params);
         if (!payload) {
-          showError("We have a... discrepancy. Could not parse tool result.");
           setLoading(false);
+          rangeSummaryEl.textContent = "Query failed";
+          showError("We have a... discrepancy. Could not parse tool result.");
           return;
         }
 
         state.hydrated = true;
         state.scope = VALID_SCOPES.indexOf(payload.scope) >= 0 ? payload.scope : "household";
 
-        const rawFilters = payload.filters && typeof payload.filters === "object"
-          ? payload.filters
-          : {};
+        const rawFilters = isPlainObject(payload.filters) ? payload.filters : {};
         state.baseFilters = sanitizeBaseFilters(rawFilters);
 
-        state.sortBy = VALID_SORT_BY.indexOf(rawFilters.sort_by) >= 0 ? rawFilters.sort_by : "posted_at";
-        state.sortDir = VALID_SORT_DIR.indexOf(rawFilters.sort_dir) >= 0 ? rawFilters.sort_dir : "desc";
+        const initialSortBy = VALID_SORT_BY.indexOf(rawFilters.sort_by) >= 0 ? rawFilters.sort_by : "posted_at";
+        const initialSortDir = VALID_SORT_DIR.indexOf(rawFilters.sort_dir) >= 0 ? rawFilters.sort_dir : "desc";
+        state.sortBy = initialSortBy;
+        state.sortDir = initialSortDir;
         state.page = 1;
         state.totalCount = typeof payload.total_count === "number" ? payload.total_count : 0;
         state.totalAmountCents = decimalStringToCents(payload.total_amount_sum);
@@ -1315,7 +1378,12 @@
         renderFilterPills();
         renderKpis();
         renderSortIndicators();
-        fetchPage();
+        fetchPage({
+          page: 1,
+          pageSize: state.pageSize,
+          sortBy: initialSortBy,
+          sortDir: initialSortDir
+        });
       }
 
       function buildTsvString() {
@@ -1417,6 +1485,9 @@
 
       // Attach listener before ui/initialize so early host notifications are buffered safely.
       window.addEventListener("message", function (event) {
+        if (event.source !== window.parent) {
+          return;
+        }
         const data = event.data;
         if (!data || typeof data !== "object" || data.jsonrpc !== "2.0") {
           return;
@@ -1452,17 +1523,18 @@
           const btn = document.getElementById("sort-" + col);
           if (btn) {
             btn.addEventListener("click", function () {
-              if (!state.hydrated) {
+              if (!state.hydrated || state.loading) {
                 return;
               }
-              if (state.sortBy === col) {
-                state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
-              } else {
-                state.sortBy = col;
-                state.sortDir = "desc";
-              }
-              state.page = 1;
-              fetchPage();
+              const nextSortBy = col;
+              const nextSortDir =
+                state.sortBy === col ? (state.sortDir === "asc" ? "desc" : "asc") : "desc";
+              fetchPage({
+                page: 1,
+                pageSize: state.pageSize,
+                sortBy: nextSortBy,
+                sortDir: nextSortDir
+              });
             });
           }
         })(VALID_SORT_BY[i]);
@@ -1470,25 +1542,42 @@
 
       btnPrev.addEventListener("click", function () {
         if (!state.loading && state.hasPrevPage && state.page > 1) {
-          state.page -= 1;
-          fetchPage();
+          fetchPage({
+            page: state.page - 1,
+            pageSize: state.pageSize,
+            sortBy: state.sortBy,
+            sortDir: state.sortDir
+          });
         }
       });
 
       btnNext.addEventListener("click", function () {
         if (!state.loading && state.hasNextPage) {
-          state.page += 1;
-          fetchPage();
+          fetchPage({
+            page: state.page + 1,
+            pageSize: state.pageSize,
+            sortBy: state.sortBy,
+            sortDir: state.sortDir
+          });
         }
       });
 
       pageSizeSelectEl.addEventListener("change", function () {
+        if (state.loading) {
+          pageSizeSelectEl.value = String(state.pageSize);
+          return;
+        }
         const nextSize = parseInt(pageSizeSelectEl.value, 10);
         if (nextSize === 25 || nextSize === 50 || nextSize === 100) {
-          state.pageSize = nextSize;
-          state.page = 1;
           if (state.hydrated) {
-            fetchPage();
+            fetchPage({
+              page: 1,
+              pageSize: nextSize,
+              sortBy: state.sortBy,
+              sortDir: state.sortDir
+            });
+          } else {
+            state.pageSize = nextSize;
           }
         }
       });
@@ -1504,8 +1593,8 @@
         notifySizeChanged();
       });
       btnRetry.addEventListener("click", function () {
-        if (state.hydrated) {
-          fetchPage();
+        if (state.hydrated && !state.loading) {
+          fetchPage(state.retryTarget || undefined);
         }
       });
 

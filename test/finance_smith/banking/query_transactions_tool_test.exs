@@ -91,11 +91,86 @@ defmodule FinanceSmith.Banking.QueryTransactionsToolTest do
     assert inflow_res["summary"] =~ "INFLOW/INCOME"
     assert inflow_res["summary"] =~ "negative = inflow/income/refund"
 
-    # Both tool schemas build cleanly under AshAi strict?: false
+    # Both tool schemas build cleanly under AshAi strict?: false with zero required input args
     query_tool = find_tool(user, :query_transactions)
     fetch_tool = find_tool(user, :fetch_transaction_sheet_rows)
-    assert is_map(Schema.for_tool(query_tool, strict?: false))
-    assert is_map(Schema.for_tool(fetch_tool, strict?: false))
+    query_schema = Schema.for_tool(query_tool, strict?: false)
+    fetch_schema = Schema.for_tool(fetch_tool, strict?: false)
+
+    assert get_in(query_schema, ["properties", "input", "required"]) == []
+    assert get_in(fetch_schema, ["properties", "input", "required"]) == []
+
+    for schema <- [query_schema, fetch_schema], field <- ["min_amount", "max_amount"] do
+      desc = get_in(schema, ["properties", "input", "properties", field, "description"])
+      assert desc =~ ~s("25.50")
+      assert desc =~ ~s("-100.00")
+    end
+
+    # Explicit nil values coalesce cleanly to defaults
+    assert TransactionSheetQuery.serialize_sparse_filters(%{include_pending: nil})[
+             "include_pending"
+           ] == true
+
+    assert {:ok, nil_res} =
+             Banking.query_transactions(
+               %{
+                 account_ids: nil,
+                 category_ids: nil,
+                 include_pending: nil,
+                 sort_by: nil,
+                 sort_dir: nil,
+                 scope: nil
+               },
+               actor: user
+             )
+
+    assert nil_res["total_count"] == 65
+    assert nil_res["scope"] == "household"
+
+    assert {:ok, nil_fetch} =
+             Banking.fetch_transaction_sheet_rows(
+               %{
+                 account_ids: nil,
+                 category_ids: nil,
+                 include_pending: nil,
+                 sort_by: nil,
+                 sort_dir: nil,
+                 scope: nil,
+                 page: nil,
+                 page_size: nil
+               },
+               actor: user
+             )
+
+    assert nil_fetch["page"] == 1
+    assert nil_fetch["page_size"] == 50
+    assert nil_fetch["total_count"] == 65
+
+    # Extreme scientific-notation and magnitude Decimals fail fast without OOM
+    for bad_dec <- [
+          "1e20",
+          "-1e20",
+          "1e1000000",
+          "1e-1000000",
+          "1000000000000.00",
+          %Decimal{sign: 1, coef: 1, exp: 1_000_000},
+          %Decimal{sign: 1, coef: 1, exp: -1_000_000}
+        ] do
+      assert {:error, %Ash.Error.Invalid{}} =
+               Banking.query_transactions(%{min_amount: bad_dec}, actor: user)
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               Banking.fetch_transaction_sheet_rows(%{max_amount: bad_dec}, actor: user)
+    end
+
+    assert {:ok, _} =
+             Banking.query_transactions(
+               %{
+                 min_amount: Decimal.new("-999999999999.99"),
+                 max_amount: Decimal.new("999999999999.99")
+               },
+               actor: user
+             )
   end
 
   test "fetch_transaction_sheet_rows paginates 1-indexed pages (max 100), sorts deterministically, and matches query_transactions totals" do

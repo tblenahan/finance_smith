@@ -186,7 +186,7 @@ defmodule FinanceSmith.Banking.Transaction do
       end
 
       argument :account_ids, {:array, :uuid} do
-        allow_nil? false
+        allow_nil? true
         default []
         constraints max_length: 100
 
@@ -194,7 +194,7 @@ defmodule FinanceSmith.Banking.Transaction do
       end
 
       argument :category_ids, {:array, :uuid} do
-        allow_nil? false
+        allow_nil? true
         default []
         constraints max_length: 100
 
@@ -208,7 +208,7 @@ defmodule FinanceSmith.Banking.Transaction do
       end
 
       argument :include_pending, :boolean do
-        allow_nil? false
+        allow_nil? true
         default true
         description "When false, excludes pending (unposted) transactions."
       end
@@ -216,29 +216,29 @@ defmodule FinanceSmith.Banking.Transaction do
       argument :min_amount, :decimal do
         allow_nil? true
 
-        description "Inclusive lower bound in Plaid-signed USD dollars (+25.50 = outflow/spend, -100.00 = inflow/income/refund; max 2 decimal places)."
+        description "Inclusive lower bound as a Plaid-signed USD decimal string (e.g. \"25.50\" = outflow/spend, \"-100.00\" = inflow/income/refund; max 2 decimal places)."
       end
 
       argument :max_amount, :decimal do
         allow_nil? true
 
-        description "Inclusive upper bound in Plaid-signed USD dollars (+25.50 = outflow/spend, -100.00 = inflow/income/refund; max 2 decimal places)."
+        description "Inclusive upper bound as a Plaid-signed USD decimal string (e.g. \"25.50\" = outflow/spend, \"-100.00\" = inflow/income/refund; max 2 decimal places)."
       end
 
       argument :sort_by, TransactionSheetSortBy do
-        allow_nil? false
+        allow_nil? true
         default :posted_at
         description "Sort column: posted_at, amount, or merchant_name."
       end
 
       argument :sort_dir, SortDirection do
-        allow_nil? false
+        allow_nil? true
         default :desc
         description "Sort direction: asc or desc."
       end
 
       argument :scope, SavedViewScope do
-        allow_nil? false
+        allow_nil? true
         default :household
 
         description "Scope of transactions: household (default, all household-visible rows) or personal (actor-owned accounts only)."
@@ -246,7 +246,7 @@ defmodule FinanceSmith.Banking.Transaction do
 
       run fn input, context ->
         actor = context.actor
-        args = input.arguments
+        args = coalesce_sheet_args(input.arguments)
 
         with {:ok, cent_bounds} <- TransactionSheetQuery.validate_and_convert_bounds(args),
              base_query = build_sheet_base_query(args, cent_bounds, actor),
@@ -288,7 +288,7 @@ defmodule FinanceSmith.Banking.Transaction do
       end
 
       argument :account_ids, {:array, :uuid} do
-        allow_nil? false
+        allow_nil? true
         default []
         constraints max_length: 100
 
@@ -296,7 +296,7 @@ defmodule FinanceSmith.Banking.Transaction do
       end
 
       argument :category_ids, {:array, :uuid} do
-        allow_nil? false
+        allow_nil? true
         default []
         constraints max_length: 100
 
@@ -310,7 +310,7 @@ defmodule FinanceSmith.Banking.Transaction do
       end
 
       argument :include_pending, :boolean do
-        allow_nil? false
+        allow_nil? true
         default true
         description "When false, excludes pending (unposted) transactions."
       end
@@ -318,43 +318,43 @@ defmodule FinanceSmith.Banking.Transaction do
       argument :min_amount, :decimal do
         allow_nil? true
 
-        description "Inclusive lower bound in Plaid-signed USD dollars (+25.50 = outflow/spend, -100.00 = inflow/income/refund; max 2 decimal places)."
+        description "Inclusive lower bound as a Plaid-signed USD decimal string (e.g. \"25.50\" = outflow/spend, \"-100.00\" = inflow/income/refund; max 2 decimal places)."
       end
 
       argument :max_amount, :decimal do
         allow_nil? true
 
-        description "Inclusive upper bound in Plaid-signed USD dollars (+25.50 = outflow/spend, -100.00 = inflow/income/refund; max 2 decimal places)."
+        description "Inclusive upper bound as a Plaid-signed USD decimal string (e.g. \"25.50\" = outflow/spend, \"-100.00\" = inflow/income/refund; max 2 decimal places)."
       end
 
       argument :sort_by, TransactionSheetSortBy do
-        allow_nil? false
+        allow_nil? true
         default :posted_at
         description "Sort column: posted_at, amount, or merchant_name."
       end
 
       argument :sort_dir, SortDirection do
-        allow_nil? false
+        allow_nil? true
         default :desc
         description "Sort direction: asc or desc."
       end
 
       argument :scope, SavedViewScope do
-        allow_nil? false
+        allow_nil? true
         default :household
 
         description "Scope of transactions: household (default, all household-visible rows) or personal (actor-owned accounts only)."
       end
 
       argument :page, :integer do
-        allow_nil? false
+        allow_nil? true
         default 1
         constraints min: 1, max: 10_000
         description "1-indexed page number."
       end
 
       argument :page_size, :integer do
-        allow_nil? false
+        allow_nil? true
         default 50
         constraints min: 1, max: 100
         description "Rows per page (min 1, max 100)."
@@ -362,7 +362,7 @@ defmodule FinanceSmith.Banking.Transaction do
 
       run fn input, context ->
         actor = context.actor
-        args = input.arguments
+        args = coalesce_fetch_args(input.arguments)
         offset = (args.page - 1) * args.page_size
 
         with {:ok, cent_bounds} <- TransactionSheetQuery.validate_and_convert_bounds(args),
@@ -487,6 +487,26 @@ defmodule FinanceSmith.Banking.Transaction do
 
   identities do
     identity :unique_plaid_id, [:plaid_transaction_id]
+  end
+
+  defp coalesce_sheet_args(args) do
+    args
+    |> Map.put(:account_ids, if(is_nil(args[:account_ids]), do: [], else: args[:account_ids]))
+    |> Map.put(:category_ids, if(is_nil(args[:category_ids]), do: [], else: args[:category_ids]))
+    |> Map.put(
+      :include_pending,
+      if(is_nil(args[:include_pending]), do: true, else: args[:include_pending])
+    )
+    |> Map.put(:sort_by, args[:sort_by] || :posted_at)
+    |> Map.put(:sort_dir, args[:sort_dir] || :desc)
+    |> Map.put(:scope, args[:scope] || :household)
+  end
+
+  defp coalesce_fetch_args(args) do
+    args
+    |> coalesce_sheet_args()
+    |> Map.put(:page, args[:page] || 1)
+    |> Map.put(:page_size, args[:page_size] || 50)
   end
 
   defp build_sheet_base_query(args, cent_bounds, actor) do

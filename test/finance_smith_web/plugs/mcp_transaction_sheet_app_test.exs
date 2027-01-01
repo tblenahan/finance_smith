@@ -165,13 +165,29 @@ defmodule FinanceSmithWeb.Plugs.McpTransactionSheetAppTest do
 
       assert remote_conn.status == 403
 
-      # Loopback with forwarding header blocked with 403
-      forwarded_conn =
-        %{build_conn() | remote_ip: {127, 0, 0, 1}}
-        |> put_req_header("cf-connecting-ip", "203.0.113.10")
+      # Loopback with any forwarding header is blocked with 403
+      for header <-
+            ~w(cf-connecting-ip x-forwarded-for forwarded x-real-ip x-client-ip x-forwarded-proto x-forwarded-host) do
+        forwarded_conn =
+          %{build_conn() | remote_ip: {127, 0, 0, 1}}
+          |> put_req_header(header, "203.0.113.10")
+          |> mcp_post(init_payload(), raw_token)
+
+        assert forwarded_conn.status == 403, "expected 403 when #{header} is present"
+      end
+
+      # IPv4-mapped IPv6 loopback passes; non-loopback mapped IPv6 is blocked
+      mapped_loopback_conn =
+        %{build_conn() | remote_ip: {0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1}}
         |> mcp_post(init_payload(), raw_token)
 
-      assert forwarded_conn.status == 403
+      assert mapped_loopback_conn.status == 200
+
+      mapped_remote_conn =
+        %{build_conn() | remote_ip: {0, 0, 0, 0, 0, 0xFFFF, 0xCB00, 0x710A}}
+        |> mcp_post(init_payload(), raw_token)
+
+      assert mapped_remote_conn.status == 403
 
       # Clean loopback passes
       local_conn =
@@ -191,13 +207,52 @@ defmodule FinanceSmithWeb.Plugs.McpTransactionSheetAppTest do
       assert allowed_conn.status == 200
     end
 
-    test "returns 413 for payloads > 64KB and JSON-RPC -32700 for malformed JSON" do
+    test "returns 413 for payloads > 64KB on POST/DELETE, 415 on non-JSON, 405 on GET/DELETE, and -32700 on malformed JSON" do
       user = register_user!()
       {_token, raw_token} = issue_raw_token!(user)
 
+      # GET without token is 401; with token is 405 Allow: POST
+      get_unauthed = get(build_conn(), "/mcp")
+      assert get_unauthed.status == 401
+
+      get_authed =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{raw_token}")
+        |> get("/mcp")
+
+      assert get_authed.status == 405
+      assert get_resp_header(get_authed, "allow") == ["POST"]
+
+      # DELETE empty body is 405; DELETE > 64KB JSON body is 413
+      delete_authed =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{raw_token}")
+        |> delete("/mcp")
+
+      assert delete_authed.status == 405
+
       oversized = ~s({"pad":"#{String.duplicate("a", 70_000)}"})
+
+      delete_too_large =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{raw_token}")
+        |> put_req_header("content-type", "application/json")
+        |> delete("/mcp", oversized)
+
+      assert delete_too_large.status == 413
+
       too_large_conn = mcp_post(build_conn(), oversized, raw_token)
       assert too_large_conn.status == 413
+
+      # Non-JSON POST returns 415 JSON-RPC -32600
+      non_json_conn =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{raw_token}")
+        |> put_req_header("content-type", "text/plain")
+        |> post("/mcp", "hello")
+
+      non_json_body = json_response(non_json_conn, 415)
+      assert non_json_body["error"]["code"] == -32_600
 
       bad_json_conn = mcp_post(build_conn(), "{not json", raw_token)
       body = json_response(bad_json_conn, 400)
@@ -405,7 +460,10 @@ defmodule FinanceSmithWeb.Plugs.McpTransactionSheetAppTest do
       assert Enum.map(fb_res["rows"], & &1["merchant_name"]) == ["Stranger Yacht"]
     end
 
-    test "origin_allowed?/1 permits loopback and https://<PHX_HOST> only" do
+    test "origin_allowed?/1 and POST /mcp permit loopback and https://<PHX_HOST> only" do
+      user = register_user!()
+      {_token, raw_token} = issue_raw_token!(user)
+
       prev_host = System.get_env("PHX_HOST")
       System.put_env("PHX_HOST", "smith.example.test")
 
@@ -420,6 +478,25 @@ defmodule FinanceSmithWeb.Plugs.McpTransactionSheetAppTest do
       assert FinanceSmithWeb.Plugs.McpEndpoint.origin_allowed?("https://smith.example.test")
       refute FinanceSmithWeb.Plugs.McpEndpoint.origin_allowed?("http://smith.example.test")
       refute FinanceSmithWeb.Plugs.McpEndpoint.origin_allowed?("https://evil.example.com")
+
+      for bad_origin <- ["https://evil.example.com", "http://smith.example.test"] do
+        conn =
+          build_conn()
+          |> put_req_header("origin", bad_origin)
+          |> mcp_post(init_payload(), raw_token)
+
+        body = json_response(conn, 403)
+        assert body["error"]["code"] == -32_600
+      end
+
+      for ok_origin <- ["http://localhost:4000", "https://smith.example.test"] do
+        conn =
+          build_conn()
+          |> put_req_header("origin", ok_origin)
+          |> mcp_post(init_payload(), raw_token)
+
+        assert conn.status == 200
+      end
     end
   end
 end

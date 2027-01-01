@@ -111,13 +111,23 @@ defmodule FinanceSmithWeb.Plugs.McpEndpoint do
     end
   end
 
+  @forwarded_headers ~w(
+    cf-connecting-ip
+    x-forwarded-for
+    forwarded
+    x-real-ip
+    x-client-ip
+    x-forwarded-proto
+    x-forwarded-host
+  )
+
   defp loopback_ip?({127, _, _, _}), do: true
   defp loopback_ip?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
+  defp loopback_ip?({0, 0, 0, 0, 0, 0xFFFF, hi, _lo}) when hi in 0x7F00..0x7FFF, do: true
   defp loopback_ip?(_ip), do: false
 
   defp forwarded_headers_present?(conn) do
-    get_req_header(conn, "cf-connecting-ip") != [] or
-      get_req_header(conn, "x-forwarded-for") != []
+    Enum.any?(@forwarded_headers, fn header -> get_req_header(conn, header) != [] end)
   end
 
   defp authenticate_bearer(conn) do
@@ -130,13 +140,21 @@ defmodule FinanceSmithWeb.Plugs.McpEndpoint do
     end
   end
 
-  defp parse_bounded_json(%Plug.Conn{method: "POST"} = conn) do
+  defp parse_bounded_json(conn) do
     {:ok, Plug.Parsers.call(conn, @parsers_opts)}
   rescue
     Plug.Parsers.RequestTooLargeError ->
       conn =
         conn
         |> Server.send_error_without_id(413, -32_600, "Request payload exceeds 64KB limit")
+        |> halt()
+
+      {:halted, conn}
+
+    Plug.Parsers.UnsupportedMediaTypeError ->
+      conn =
+        conn
+        |> Server.send_error_without_id(415, -32_600, "Unsupported media type")
         |> halt()
 
       {:halted, conn}
@@ -149,8 +167,6 @@ defmodule FinanceSmithWeb.Plugs.McpEndpoint do
 
       {:halted, conn}
   end
-
-  defp parse_bounded_json(conn), do: {:ok, conn}
 
   defp configured_phx_host do
     case System.get_env("PHX_HOST") do

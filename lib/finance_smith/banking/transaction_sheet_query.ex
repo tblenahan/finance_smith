@@ -132,8 +132,14 @@ defmodule FinanceSmith.Banking.TransactionSheetQuery do
   """
   @spec serialize_sparse_filters(map()) :: map()
   def serialize_sparse_filters(args) when is_map(args) do
+    include_pending =
+      case Map.get(args, :include_pending) do
+        false -> false
+        _ -> true
+      end
+
     %{
-      "include_pending" => Map.get(args, :include_pending, true),
+      "include_pending" => include_pending,
       "sort_by" => args |> Map.get(:sort_by, :posted_at) |> serialize_enum(:posted_at),
       "sort_dir" => args |> Map.get(:sort_dir, :desc) |> serialize_enum(:desc)
     }
