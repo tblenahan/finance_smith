@@ -21,6 +21,7 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
   require Logger
 
   @page_size 50
+  @max_page_num 10_000
   @uuid_regex ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i
   @valid_sort_by %{
     "posted_at" => :posted_at,
@@ -1019,12 +1020,14 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
     end
   end
 
-  defp parse_iso_date(str, default) do
+  defp parse_iso_date(str, default) when is_binary(str) do
     case Date.from_iso8601(str) do
       {:ok, date} -> date
       _ -> default
     end
   end
+
+  defp parse_iso_date(_other, default), do: default
 
   defp parse_string_override(params, key, default) do
     if Map.has_key?(params, key) do
@@ -1087,6 +1090,10 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
     end
   end
 
+  defp parse_decimal_string(_other) do
+    {nil, "We have a... discrepancy. Invalid USD amount parameter."}
+  end
+
   defp validate_parsed_decimal(dec) do
     case TransactionSheet.validate_decimal_precision(dec, :amount) do
       :ok -> {dec, nil}
@@ -1128,7 +1135,7 @@ defmodule FinanceSmithWeb.TransactionSheetLive do
 
   defp parse_page(raw) when is_binary(raw) do
     case Integer.parse(raw) do
-      {num, ""} when num >= 1 -> num
+      {num, ""} when num >= 1 -> min(num, @max_page_num)
       _ -> 1
     end
   end

@@ -405,6 +405,8 @@ defmodule FinanceSmithWeb.TransactionSheetLiveTest do
 
       cases = [
         {"/transactions?min_amount=abc", "Invalid USD amount: abc"},
+        {"/transactions?min_amount[]=10", "Invalid USD amount parameter."},
+        {"/transactions?max_amount[a]=1", "Invalid USD amount parameter."},
         {"/transactions?start_date=2026-05-10&end_date=2026-05-01",
          "End date must be on or after start date."},
         {"/transactions?merchant_query=#{too_long_query}",
@@ -422,6 +424,31 @@ defmodule FinanceSmithWeb.TransactionSheetLiveTest do
         refute has_element?(lv, "#txn-#{tx.id}")
         refute html =~ "Should Not Leak"
         refute html =~ "Could not load transactions."
+      end
+    end
+
+    test "degrades safely on non-binary date params and clamps extreme page numbers without crashing",
+         %{conn: conn} do
+      user = register_user!()
+      item = BankingFixtures.create_plaid_item!(user)
+      account = BankingFixtures.create_account!(item, %{name: "Checking"})
+
+      tx =
+        BankingFixtures.create_transaction!(account, %{
+          amount: 1500,
+          date: ~D[2026-05-05],
+          merchant_name: "Safe Render Merchant"
+        })
+
+      for path <- [
+            "/transactions?start_date[]=2026-01-01&end_date[a]=2026-01-31",
+            "/transactions?page=999999999999999999999"
+          ] do
+        {:ok, lv, html} = conn |> log_in_user(user) |> live(path)
+
+        assert has_element?(lv, "#txn-#{tx.id}")
+        assert html =~ "Safe Render Merchant"
+        assert html =~ "Showing 1–1 of 1"
       end
     end
 

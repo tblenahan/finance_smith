@@ -173,8 +173,11 @@ defmodule FinanceSmith.Release.McpTokens do
   defp with_repo(fun) when is_function(fun, 0) do
     _ = Application.load(:finance_smith)
     {:ok, _} = Application.ensure_all_started(:ash_postgres)
-    {:ok, result, _started} = Ecto.Migrator.with_repo(FinanceSmith.Repo, fn _repo -> fun.() end)
-    result
+
+    case Ecto.Migrator.with_repo(FinanceSmith.Repo, fn _repo -> fun.() end) do
+      {:ok, result, _started} -> result
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   defp find_user_by_email(email) do
