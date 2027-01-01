@@ -30,7 +30,7 @@ defmodule FinanceSmith.Workspace.WorkspaceContextToolTest do
       AshAi.Info.tools(FinanceSmith.Banking)
       |> MapSet.new(& &1.name)
 
-    assert banking_tools == MapSet.new([:query_transactions])
+    assert banking_tools == MapSet.new([:query_transactions, :fetch_transaction_sheet_rows])
 
     workspace_tools =
       AshAi.Info.tools(FinanceSmith.Workspace)
@@ -46,6 +46,7 @@ defmodule FinanceSmith.Workspace.WorkspaceContextToolTest do
     refute MapSet.member?(unauthed_exposed, :upsert_saved_view)
     refute MapSet.member?(unauthed_exposed, :get_workspace_context)
     refute MapSet.member?(unauthed_exposed, :query_transactions)
+    refute MapSet.member?(unauthed_exposed, :fetch_transaction_sheet_rows)
 
     authed_exposed =
       AshAi.exposed_tools(otp_app: :finance_smith, actor: user)
@@ -56,11 +57,13 @@ defmodule FinanceSmith.Workspace.WorkspaceContextToolTest do
                :upsert_saved_view,
                :list_saved_views,
                :get_workspace_context,
-               :query_transactions
+               :query_transactions,
+               :fetch_transaction_sheet_rows
              ])
 
-    # Confirm AshAi JSON Schema builds cleanly for both new read-only tools
+    # Confirm AshAi JSON Schema builds cleanly for read-only and app-only tools
     assert is_map(Schema.for_tool(authed_exposed.query_transactions, strict?: false))
+    assert is_map(Schema.for_tool(authed_exposed.fetch_transaction_sheet_rows, strict?: false))
     assert is_map(Schema.for_tool(authed_exposed.get_workspace_context, strict?: false))
   end
 

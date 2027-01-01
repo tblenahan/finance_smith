@@ -63,7 +63,8 @@ Contributors should keep tags aligned with the code. Coding constraints for agen
 | `B2_KEY_NAME` | Informational operator label for the B2 key (not read by app config) | Optional |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_TEST_DB` | Local or external DB in dev/test | **Dev/test** when not using `DATABASE_URL` |
 | `POSTGRES_POOL_SIZE` | DB pool size in dev/test | **Dev/test** (`dev.exs`); production uses `POOL_SIZE` via `DATABASE_URL` |
-| `PHX_HOST` | Public hostname for Phoenix `Endpoint.url/0` — used for Plaid OAuth redirect URIs | **Production** required; **Dev** optional (set when using a Cloudflare Tunnel or similar for Plaid OAuth) |
+| `PHX_HOST` | Public hostname for Phoenix `Endpoint.url/0` — used for Plaid OAuth redirect URIs and `/mcp` allowed origin when set | **Production** required; **Dev** optional (set when using a Cloudflare Tunnel or similar for Plaid OAuth) |
+| `MCP_ALLOW_REMOTE` | Set to `"true"` to allow non-loopback or proxy-forwarded requests to `/mcp` in `:prod` (default: loopback-only HTTP `403` for remote callers) | Optional |
 | `CLOUDFLARE_TUNNEL_TOKEN` | Cloudflare Tunnel daemon auth token | **Production** when using the tunnel; **local Compose** only if you run `docker compose --profile tunnel` (see [`compose.yaml`](compose.yaml)) |
 
 Additional keys (e.g. `CLOAK_KEY_TEST`, `POSTGRES_TEST_DB`) appear in [`.env.example`](.env.example).
@@ -163,6 +164,15 @@ Users can enable **TOTP** (compatible authenticator apps) via LiveView flows; MF
 #### `[ACTIVE]` Account lockout
 
 Failed sign-in attempts are tracked; persistent lockout is enforced after repeated failures (see domain and User actions).
+
+#### `[ACTIVE]` MCP Personal Access Tokens (`/mcp`)
+
+The Streamable HTTP MCP endpoint (`/mcp`) is guarded by [`FinanceSmithWeb.Plugs.McpEndpoint`](lib/finance_smith_web/plugs/mcp_endpoint.ex):
+
+- **Loopback-only by default in production:** Requests in `:prod` are rejected with HTTP `403` unless the client connects from loopback (`127.0.0.0/8` or `::1`) without forwarding headers (`cf-connecting-ip`, `x-forwarded-for`), or `MCP_ALLOW_REMOTE=true` is explicitly set.
+- **Hashed Bearer tokens at rest:** Personal Access Tokens ([`FinanceSmith.Identity.McpApiToken`](lib/finance_smith/identity/mcp_api_token.ex), `core.mcp_api_tokens`) use 256-bit CSPRNG `fs_mcp_...` secrets. Only the 12-character prefix and lower-hex SHA-256 `token_hash` are persisted; raw tokens are returned once on issuance and must never be logged.
+- **Pre-parse auth & body cap:** Missing, malformed, expired, revoked, or locked-user tokens return HTTP `401` before any request body bytes are read. JSON payloads are capped at 64 KB (`413`).
+- **Actor & Origin enforcement:** Authenticated calls bind `%User{}` via `Ash.PlugHelpers.set_actor/2` so all Ash household/personal policies apply unchanged. Browser `Origin` headers are restricted to loopback origins plus `https://<PHX_HOST>` when set.
 
 ### B. Authorization
 

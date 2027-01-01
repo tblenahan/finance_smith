@@ -86,6 +86,11 @@ defmodule FinanceSmith.Workspace.ViewRegistryTest do
         %{"start_date" => "2026-05-10", "end_date" => "2026-05-01"},
         %{"min_amount" => "50.00", "max_amount" => "10.00"},
         %{"min_amount" => "10.123"},
+        %{"min_amount" => "1e20"},
+        %{"min_amount" => "-1e20"},
+        %{"min_amount" => "1e1000000"},
+        %{"min_amount" => "1e-1000000"},
+        %{"max_amount" => "1000000000000.00"},
         %{"max_amount" => "NaN"},
         %{"sort_by" => "invalid_col"},
         %{"sort_dir" => "sideways"},
@@ -101,6 +106,12 @@ defmodule FinanceSmith.Workspace.ViewRegistryTest do
 
         assert Keyword.get(error_opts, :field) == :params
       end
+
+      assert {:ok, %{"min_amount" => "-999999999999.99", "max_amount" => "999999999999.99"}} =
+               ViewRegistry.validate_and_normalize(:transaction_sheet, %{
+                 "min_amount" => "-999999999999.99",
+                 "max_amount" => "999999999999.99"
+               })
     end
 
     test "falls back to generic JSON validation for unimplemented templates" do

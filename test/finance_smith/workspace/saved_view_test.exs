@@ -712,6 +712,7 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
       refute MapSet.member?(unauthed_names, :upsert_saved_view)
       refute MapSet.member?(unauthed_names, :get_workspace_context)
       refute MapSet.member?(unauthed_names, :query_transactions)
+      refute MapSet.member?(unauthed_names, :fetch_transaction_sheet_rows)
 
       exposed =
         AshAi.exposed_tools(otp_app: :finance_smith, actor: user)
@@ -722,7 +723,8 @@ defmodule FinanceSmith.Workspace.SavedViewTest do
                  :upsert_saved_view,
                  :list_saved_views,
                  :get_workspace_context,
-                 :query_transactions
+                 :query_transactions,
+                 :fetch_transaction_sheet_rows
                ])
 
       upsert_schema = Schema.for_tool(exposed.upsert_saved_view, strict?: false)

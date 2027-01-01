@@ -92,13 +92,13 @@ defmodule FinanceSmith.Workspace.ViewParams.TransactionSheet do
     end
 
     attribute :min_amount, :decimal do
-      description "Inclusive lower amount bound in Plaid-signed USD dollars (+25.50 = $25.50 outflow/spend, -100.00 = $100.00 inflow/refund; max 2 decimal places)."
+      description "Inclusive lower amount bound as a Plaid-signed USD decimal string (e.g. \"25.50\" = $25.50 outflow/spend, \"-100.00\" = $100.00 inflow/refund; max 2 decimal places)."
       allow_nil? true
       public? true
     end
 
     attribute :max_amount, :decimal do
-      description "Inclusive upper amount bound in Plaid-signed USD dollars (+25.50 = $25.50 outflow/spend, -100.00 = $100.00 inflow/refund; max 2 decimal places)."
+      description "Inclusive upper amount bound as a Plaid-signed USD decimal string (e.g. \"25.50\" = $25.50 outflow/spend, \"-100.00\" = $100.00 inflow/refund; max 2 decimal places)."
       allow_nil? true
       public? true
     end
@@ -161,24 +161,40 @@ defmodule FinanceSmith.Workspace.ViewParams.TransactionSheet do
     end
   end
 
+  @min_decimal_exp -15
+  @max_decimal_exp 15
+  @max_abs_amount Decimal.new("999999999999.99")
+
   @doc """
-  Validates that a Decimal value (when non-nil) is finite and has at most 2 decimal places.
+  Validates that a Decimal value (when non-nil) is finite, has a bounded exponent
+  and magnitude (`-999999999999.99` to `999999999999.99`), and has at most 2 decimal places.
   """
   @spec validate_decimal_precision(Decimal.t() | nil, atom()) ::
           :ok | {:error, keyword()}
   def validate_decimal_precision(nil, _field), do: :ok
 
-  def validate_decimal_precision(%Decimal{} = value, field) do
-    if Decimal.nan?(value) or Decimal.inf?(value) do
-      {:error, field: field, message: "must be a finite decimal amount"}
-    else
-      scaled = Decimal.mult(value, 100)
+  def validate_decimal_precision(%Decimal{exp: exp} = value, field) do
+    cond do
+      Decimal.nan?(value) or Decimal.inf?(value) ->
+        {:error, field: field, message: "must be a finite decimal amount"}
 
-      if Decimal.equal?(scaled, Decimal.round(scaled, 0)) do
-        :ok
-      else
-        {:error, field: field, message: "must have at most 2 decimal places"}
-      end
+      not is_integer(exp) or exp > @max_decimal_exp or exp < @min_decimal_exp ->
+        {:error,
+         field: field,
+         message:
+           "must be between -999999999999.99 and 999999999999.99 with at most 2 decimal places"}
+
+      Decimal.compare(Decimal.abs(value), @max_abs_amount) == :gt ->
+        {:error, field: field, message: "must be between -999999999999.99 and 999999999999.99"}
+
+      true ->
+        scaled = Decimal.mult(value, 100)
+
+        if Decimal.equal?(scaled, Decimal.round(scaled, 0)) do
+          :ok
+        else
+          {:error, field: field, message: "must have at most 2 decimal places"}
+        end
     end
   end
 

@@ -3,8 +3,26 @@ defmodule FinanceSmith.Banking do
 
   tools do
     tool :query_transactions, FinanceSmith.Banking.Transaction, :query_transactions,
+      ui: :transaction_sheet,
       description:
-        "Query transactions visible to the current user (household or personal scope) with bounded rows (default limit 25, max 100) and whole-dataset Postgres totals (total_count, total_amount_sum in Plaid-signed USD dollars where positive = outflow/spend and negative = inflow/refund)."
+        "Query transactions visible to the current user (household or personal scope), returning whole-dataset Postgres totals (total_count, total_amount_sum), sparse validated filters, and up to 5 top_rows while rendering the interactive Transaction Sheet UI. SIGN CONVENTION (Plaid USD): POSITIVE amounts (+25.50) are OUTFLOWS / SPENDING (money leaving the account); NEGATIVE amounts (-100.00) are INFLOWS / INCOME / REFUNDS (money entering the account)."
+
+    tool :fetch_transaction_sheet_rows,
+         FinanceSmith.Banking.Transaction,
+         :fetch_transaction_sheet_rows,
+         _meta: %{"ui" => %{"visibility" => ["app"]}},
+         description:
+           "App-only pagination and sorting tool for the Transaction Sheet MCP App iframe (1-indexed page, page_size max 100; Plaid-signed USD amounts where positive = outflow/spend and negative = inflow/income/refund)."
+  end
+
+  mcp_resources do
+    mcp_ui_resource :transaction_sheet, "ui://finance-smith/transaction-sheet.html",
+      html_path: "priv/mcp_apps/transaction_sheet.html",
+      title: "Transaction Sheet",
+      description:
+        "Read-only high-density Finance Smith transaction ledger with server-backed sorting, pagination, page quick-filter, and TSV export.",
+      permissions: [clipboard_write: true],
+      prefers_border: false
   end
 
   resources do
@@ -44,6 +62,7 @@ defmodule FinanceSmith.Banking do
       define :list_transactions, action: :list
       define :list_transaction_sheet, action: :sheet
       define :query_transactions, action: :query_transactions
+      define :fetch_transaction_sheet_rows, action: :fetch_transaction_sheet_rows
 
       # Lightweight read for chart rendering — no pagination.
       define :list_transactions_for_chart, action: :for_chart
