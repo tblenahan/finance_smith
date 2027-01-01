@@ -23,6 +23,10 @@ defmodule FinanceSmithWeb.Endpoint do
 
   plug(:favicon_fallback)
 
+  # Mounted before Endpoint's Plug.Parsers and Plug.Session so McpEndpoint can
+  # enforce loopback/Bearer auth before reading request bytes and cap JSON bodies at 64KB.
+  plug(FinanceSmithWeb.Plugs.McpEndpoint)
+
   plug(Plug.Parsers,
     parsers: [:urlencoded, :multipart, :json],
     pass: ["*/*"],
